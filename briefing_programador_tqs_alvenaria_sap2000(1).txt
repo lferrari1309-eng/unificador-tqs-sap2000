@@ -1,0 +1,1238 @@
+ESPECIFICACAO TECNICA PARA PROGRAMADOR
+PROGRAMA: Conversor TQS Alvenaria Estrutural -> Excel/DXF -> SAP2000
+Autor do briefing: Lucas Ferrari / ChatGPT
+Versao do briefing: 1.0
+Data: 2026-05-15
+
+================================================================================
+1. OBJETIVO DO PROGRAMA
+================================================================================
+
+Desenvolver/aprimorar um programa Windows para automatizar a criacao de modelos
+de alvenaria estrutural no SAP2000 a partir de arquivos compactados do TQS.
+
+O programa deve:
+
+1) Receber um arquivo compactado do TQS, extensao .TQS ou .ZIP.
+2) Localizar automaticamente os arquivos internos que contem:
+   - posicionamento das paredes;
+   - trechos macicos;
+   - portas;
+   - janelas;
+   - peitoris;
+   - bandeiras superiores;
+   - catalogo de portas/janelas;
+   - eventualmente lajes, vigas e outros elementos.
+3) Gerar planilhas Excel/CSV de conferencia.
+4) Gerar DXFs de conferencia:
+   - parede original do TQS;
+   - parede detalhada com portas/janelas/peitoris/bandeiras;
+   - geometria alinhada com a estrutura/concreto armado;
+   - geometria final que sera importada no SAP.
+5) Ler opcionalmente uma planilha da estrutura/concreto armado, por exemplo
+   FOR0001_estrutura.xlsx, contendo vigas, nos, barras, pilares ou elementos.
+6) Corrigir o alinhamento entre paredes de alvenaria e vigas do concreto armado.
+7) Importar no SAP2000 aberto via API/COM, criando:
+   - materiais;
+   - Shell Section Data;
+   - areas Shell verticais por pavimento;
+   - paineis de alvenaria, peitoris e bandeiras;
+   - portas e janelas como vazios.
+8) Perguntar ate qual pavimento deve ser importado.
+9) Funcionar de forma generica para qualquer projeto TQS semelhante, sem depender
+   de offset fixo como 0.055 m.
+
+================================================================================
+2. PROBLEMA IDENTIFICADO NAS VERSOES ATUAIS
+================================================================================
+
+O fluxo atual funciona parcialmente, mas o alinhamento parede/viga ainda nao e
+100% robusto.
+
+Problema observado:
+- O DXF das paredes vindo do TQS nao bate exatamente com o DXF/planilha da estrutura.
+- Em varios casos aparece diferenca de aproximadamente 0.055 m.
+- Esse valor corresponde a:
+    (0.25 - 0.14) / 2 = 0.055 m
+  ou seja, viga de 25 cm com parede de 14 cm alinhadas por uma face.
+- Porem NAO se deve fixar 0.055 m como correcao global, porque em outro projeto
+  a viga pode ter 14, 19, 20, 25, 30 cm ou outra largura.
+- O programa anterior alinhava painel por painel ou trecho por trecho; isso
+  criou frestas, buracos e paredes que nao se encostam.
+- A correcao deve ser feita por "objeto parede" completo, por exemplo Pr1,
+  Pr2, Pr3, antes de gerar os recortes dos vaos.
+- Nao se deve alinhar individualmente bandeiras, peitoris e trechos quebrados.
+  Eles devem herdar a transformacao da parede-mae.
+
+Regra principal:
+    ALINHAR A PAREDE INTEIRA PRIMEIRO.
+    DEPOIS GERAR OS PAINEIS SHELL COM VAOS, PEITORIS E BANDEIRAS.
+
+================================================================================
+3. ARQUIVOS TQS IMPORTANTES JA IDENTIFICADOS
+================================================================================
+
+Dentro do arquivo .TQS compactado, procurar recursivamente pelos nomes abaixo,
+sem depender de maiusculas/minusculas e sem depender da pasta exata.
+
+3.1. PtGR_Fer.DAT
+-----------------
+Uso:
+- Contem a linha/eixo de posicionamento completo da parede.
+- Bom para referencia de eixo geral de cada parede.
+- No arquivo aparece algo como:
+    $ pto linCarg/lincham
+
+Aplicacao:
+- Serve para obter a parede inteira Pr1, Pr2, etc.
+- Nao deve ser usado sozinho para gerar os vaos, pois nao contem detalhamento de
+  portas/janelas.
+
+3.2. AE_FRANX.TMP
+-----------------
+Uso:
+- E o arquivo mais importante para detalhamento de alvenaria.
+- Contem:
+  - nome da parede;
+  - espessura;
+  - altura total;
+  - trechos macicos;
+  - vaos;
+  - portas;
+  - janelas;
+  - cota inferior do vao;
+  - altura do vao;
+  - faixa/bandeira superior.
+
+Exemplo conceitual:
+    Pr2 $ Nome da parede
+    5 260.00 0.00 14.00 $ Qtde de trechos, HTOT, HLajPD, tpar
+
+    262.0000000 842.8829790 279.2500000 842.8829790 $ trecho 1
+    350.2500000 842.8829790 517.5000000 842.8829790 $ trecho 2
+
+Linha de vao, conforme encontrado:
+    vao, pti, ptf, cota, dimZ, plastf, h_vig, tpar
+
+Interpretacao pratica:
+    pti/ptf  = inicio/fim do vao ao longo da parede
+    cota     = peitoril/cota inferior do vao
+    dimZ     = altura do vao
+    h_vig    = altura da faixa superior/bandeira
+    tpar     = espessura da parede
+
+Exemplo:
+    Janela j120A:
+        cota  = 100 cm = 1.00 m
+        dimZ  = 121 cm = 1.21 m
+        h_vig = 39 cm  = 0.39 m
+
+    Porta p70/p80/p90:
+        cota  = 0
+        dimZ  = 221 cm = 2.21 m
+        h_vig = 39 cm  = 0.39 m
+
+3.3. AE_PJNs.TAE
+----------------
+Uso:
+- Contem informacoes mais completas de portas/janelas, vergas e contravergas.
+- Linha comentada encontrada:
+    DimX, DimY, DimZ, Cota, xV, zV, xCV, zCV
+
+Interpretacao:
+    DimX = largura do vao
+    DimY = espessura da parede
+    DimZ = altura do vao
+    Cota = cota inferior/peitoril
+    xV   = comprimento da verga
+    zV   = altura da verga
+    xCV  = comprimento da contraverga
+    zCV  = altura da contraverga
+
+3.4. PORTAS.DAT e JANELAS.DAT
+-----------------------------
+Uso:
+- Catalogo dos tipos de abertura.
+- Exemplo:
+    p70, p80, p90
+    j120A
+
+Aplicacao:
+- Confirmar largura, altura, peitoril, verga e contraverga.
+- Importante para validar se os dados do AE_FRANX.TMP estao coerentes.
+
+3.5. Pr1.LIN, Pr2.LIN, ...
+--------------------------
+Uso:
+- Arquivos individuais por parede.
+- Podem repetir parte das informacoes do AE_FRANX.TMP.
+- Uteis como conferencia, mas nao devem ser a fonte principal se o AE_FRANX.TMP
+  estiver presente.
+
+================================================================================
+4. UNIDADES
+================================================================================
+
+O TQS esta fornecendo coordenadas em centimetros.
+
+Exemplo:
+    X = 7.00
+    Y = 992.8829790
+
+Converter para metros:
+    X_m = X_cm / 100
+    Y_m = Y_cm / 100
+
+Alturas:
+    HTOT = 260 cm -> 2.60 m
+    tpar = 14 cm  -> 0.14 m
+
+O SAP2000 deve receber coordenadas em metros.
+
+================================================================================
+5. MODELO DE DADOS RECOMENDADO
+================================================================================
+
+Use dataclasses ou objetos equivalentes.
+
+Codigo sugerido:
+
+```python
+from dataclasses import dataclass, field
+from typing import List, Optional, Tuple
+
+Point2D = Tuple[float, float]
+Point3D = Tuple[float, float, float]
+
+@dataclass
+class Opening:
+    wall_id: str
+    kind: str              # "porta" ou "janela"
+    tipo: str              # "p70", "p80", "p90", "j120A"
+    s_ini: float           # coordenada local longitudinal, em m
+    s_fim: float
+    z_base: float          # cota inferior, em m
+    z_top: float           # cota superior, em m
+    h_bandeira: float      # em m
+    largura: float         # em m
+
+@dataclass
+class Wall:
+    wall_id: str           # "Pr1"
+    p1: Point2D            # eixo original TQS, em m
+    p2: Point2D
+    thickness: float       # 0.14 m
+    height: float          # 2.60 m
+    solid_segments: List[Tuple[Point2D, Point2D]] = field(default_factory=list)
+    openings: List[Opening] = field(default_factory=list)
+
+    # Dados apos alinhamento
+    p1_aligned: Optional[Point2D] = None
+    p2_aligned: Optional[Point2D] = None
+    alignment_dx: float = 0.0
+    alignment_dy: float = 0.0
+    alignment_status: str = "nao_processado"
+
+@dataclass
+class BeamRef:
+    name: str
+    p1: Point2D
+    p2: Point2D
+    width: float           # largura da viga em m, quando disponivel
+    depth: Optional[float] = None
+    source: str = ""       # aba/arquivo de origem
+
+@dataclass
+class ShellPanel:
+    name: str
+    wall_id: str
+    tipo: str              # alvenaria, peitoril_janela, bandeira_porta, bandeira_janela
+    section: str
+    p1: Point3D
+    p2: Point3D
+    p3: Point3D
+    p4: Point3D
+    thickness: float
+    story: int
+```
+
+================================================================================
+6. PIPELINE GEOMETRICO CORRETO
+================================================================================
+
+A sequencia correta e fundamental.
+
+Fluxo recomendado:
+
+    1. Extrair paredes originais do TQS.
+    2. Extrair aberturas do TQS.
+    3. Ler estrutura/concreto armado, se houver.
+    4. Alinhar a parede inteira na grade/estrutura.
+    5. Fechar encontros globais entre paredes.
+    6. So entao gerar paineis:
+        - alvenaria macica;
+        - peitoril de janela;
+        - bandeira de janela;
+        - bandeira de porta.
+    7. Gerar Excel/DXF de conferencia.
+    8. Importar no SAP.
+
+NAO fazer:
+    - gerar paineis primeiro e alinhar cada painel isolado;
+    - usar offset fixo;
+    - fechar qualquer buraco sem saber se e porta/janela;
+    - alinhar bandeiras em eixo diferente da parede original.
+
+================================================================================
+7. SISTEMA LOCAL DA PAREDE
+================================================================================
+
+Cada parede deve ser tratada em coordenadas locais.
+
+Dado:
+    p1 = (x1, y1)
+    p2 = (x2, y2)
+
+Calcular:
+    dx = x2 - x1
+    dy = y2 - y1
+    L = sqrt(dx^2 + dy^2)
+
+Vetor longitudinal:
+    u = (dx/L, dy/L)
+
+Vetor normal:
+    n = (-u_y, u_x)
+
+Funcoes sugeridas:
+
+```python
+import math
+
+def wall_basis(p1, p2):
+    x1, y1 = p1
+    x2, y2 = p2
+    dx = x2 - x1
+    dy = y2 - y1
+    L = math.hypot(dx, dy)
+    if L < 1e-9:
+        raise ValueError("Parede com comprimento zero")
+    ux, uy = dx / L, dy / L
+    nx, ny = -uy, ux
+    return (ux, uy), (nx, ny), L
+
+def to_local(p, origin, u, n):
+    vx = p[0] - origin[0]
+    vy = p[1] - origin[1]
+    s = vx * u[0] + vy * u[1]
+    r = vx * n[0] + vy * n[1]
+    return s, r
+
+def from_local(s, r, origin, u, n):
+    return (
+        origin[0] + s * u[0] + r * n[0],
+        origin[1] + s * u[1] + r * n[1],
+    )
+```
+
+A vantagem dessa abordagem:
+- funciona para paredes horizontais;
+- funciona para paredes verticais;
+- funciona para paredes inclinadas, caso aparecam em outro projeto.
+
+================================================================================
+8. ALINHAMENTO GENERICO PAREDE x VIGA/ESTRUTURA
+================================================================================
+
+Este e o ponto critico.
+
+O alinhamento deve buscar a melhor referencia estrutural para a parede inteira.
+
+8.1. Selecao de candidatos
+--------------------------
+
+Para cada parede:
+1. Calcular direcao da parede.
+2. Procurar vigas/barras da estrutura paralelas a parede.
+3. Criterios:
+   - diferenca angular pequena, por exemplo <= 2 graus;
+   - distancia normal <= tolerancia, por exemplo 0.12 m;
+   - sobreposicao longitudinal relevante, por exemplo >= 20% do comprimento da parede;
+   - preferir viga com maior sobreposicao.
+
+Codigo conceitual:
+
+```python
+def angle_between(u1, u2):
+    dot = max(-1.0, min(1.0, u1[0]*u2[0] + u1[1]*u2[1]))
+    return math.degrees(math.acos(abs(dot)))
+
+def interval_overlap(a1, a2, b1, b2):
+    lo = max(min(a1, a2), min(b1, b2))
+    hi = min(max(a1, a2), max(b1, b2))
+    return max(0.0, hi - lo)
+
+def beam_candidate_score(wall, beam, angle_tol=2.0, dist_tol=0.12):
+    wu, wn, wL = wall_basis(wall.p1, wall.p2)
+    bu, bn, bL = wall_basis(beam.p1, beam.p2)
+    ang = angle_between(wu, bu)
+    if ang > angle_tol:
+        return None
+
+    s1, r1 = to_local(beam.p1, wall.p1, wu, wn)
+    s2, r2 = to_local(beam.p2, wall.p1, wu, wn)
+    r_med = 0.5 * (r1 + r2)
+    if abs(r_med) > dist_tol:
+        return None
+
+    overlap = interval_overlap(0.0, wL, s1, s2)
+    if overlap <= 0:
+        return None
+
+    score = overlap - 2.0 * abs(r_med)
+    return {"beam": beam, "angle": ang, "normal_offset": r_med,
+            "overlap": overlap, "score": score}
+```
+
+8.2. Nao usar offset fixo
+-------------------------
+
+Exemplo do projeto atual:
+    viga 25 cm x parede 14 cm -> offset de face = 0.055 m
+
+Mas isso deve ser calculado, nao fixado.
+
+Se a planilha da estrutura trouxer largura da viga:
+    offset_face = (beam.width - wall.thickness) / 2
+
+Possiveis alvos:
+    A) eixo parede -> eixo viga:
+        r_target = r_beam
+
+    B) face parede -> face viga, lado positivo:
+        r_target = r_beam + (beam.width - wall.thickness)/2
+
+    C) face parede -> face viga, lado negativo:
+        r_target = r_beam - (beam.width - wall.thickness)/2
+
+O programa deve testar A, B e C e escolher o que minimiza o erro global nos
+encontros da malha.
+
+8.3. Escolha do melhor offset por parede
+----------------------------------------
+
+Para cada parede, gere hipoteses de deslocamento normal:
+
+    offsets = [
+        r_beam,
+        r_beam + (beam.width - wall.thickness)/2,
+        r_beam - (beam.width - wall.thickness)/2,
+    ]
+
+Pontue cada hipotese:
+- maior sobreposicao com vigas;
+- menor deslocamento;
+- melhor encaixe das extremidades em nos estruturais;
+- melhor encaixe com outras paredes.
+
+Codigo conceitual:
+
+```python
+def count_near_nodes(points, nodes, tol=0.05):
+    count = 0
+    for p in points:
+        if any(math.hypot(p[0]-n[0], p[1]-n[1]) <= tol for n in nodes):
+            count += 1
+    return count
+
+def translate_wall_normal(wall, r_offset):
+    u, n, L = wall_basis(wall.p1, wall.p2)
+    dx = r_offset * n[0]
+    dy = r_offset * n[1]
+    return ((wall.p1[0] + dx, wall.p1[1] + dy),
+            (wall.p2[0] + dx, wall.p2[1] + dy))
+
+def choose_wall_alignment(wall, beams, structural_nodes, tol=0.12):
+    candidates = []
+    for beam in beams:
+        c = beam_candidate_score(wall, beam, dist_tol=tol)
+        if not c:
+            continue
+
+        offsets = [c["normal_offset"]]
+        if beam.width and wall.thickness:
+            face_delta = (beam.width - wall.thickness) / 2.0
+            offsets.append(c["normal_offset"] + face_delta)
+            offsets.append(c["normal_offset"] - face_delta)
+
+        for off in offsets:
+            score = c["score"]
+            score -= 0.5 * abs(off)
+            p1_new, p2_new = translate_wall_normal(wall, off)
+            score += 0.2 * count_near_nodes([p1_new, p2_new], structural_nodes, tol=0.05)
+            candidates.append((score, off, beam.name))
+
+    if not candidates:
+        return 0.0, "sem_viga_compativel"
+
+    candidates.sort(reverse=True, key=lambda x: x[0])
+    best_score, best_offset, beam_name = candidates[0]
+    return best_offset, f"alinhado_com_{beam_name}"
+```
+
+================================================================================
+9. FECHAMENTO DE ENCONTROS ENTRE PAREDES
+================================================================================
+
+Depois do alinhamento global por parede, pode ainda haver pequenas diferencas
+de extremidades.
+
+Criar um algoritmo de snap de encontros:
+
+1. Coletar extremidades das paredes alinhadas.
+2. Coletar intersecoes teoricas entre eixos de paredes.
+3. Se uma extremidade estiver perto de outra parede, projetar no eixo da outra.
+4. Se distancia <= tolerancia, ajustar somente a extremidade.
+5. Nao mexer no meio da parede.
+6. Nao fechar vaos de porta/janela.
+
+Tolerancias sugeridas:
+    tol_encontro = 0.08 m a 0.12 m
+    tol_grid     = 0.03 m a 0.05 m
+
+================================================================================
+10. GERACAO DOS PAINEIS SHELL
+================================================================================
+
+Depois de parede alinhada e encontros corrigidos, gerar paineis.
+
+Para cada parede:
+1. Use eixo alinhado p1_aligned -> p2_aligned.
+2. Trabalhe em coordenada local s de 0 ate L.
+3. Converta aberturas para intervalos s_ini/s_fim.
+4. Gere:
+   - paineis de alvenaria macica fora dos vaos;
+   - peitoril sob janelas;
+   - bandeira acima de janelas;
+   - bandeira acima de portas;
+   - nao gerar painel no vazio da porta/janela.
+
+Exemplo para janela:
+    z_base = peitoril
+    z_top  = peitoril + altura_janela
+    z0     = pavimento_z_base
+    z1     = pavimento_z_top
+
+Paineis:
+    peitoril:
+        s_ini -> s_fim
+        z0 -> z_base
+
+    bandeira_janela:
+        s_ini -> s_fim
+        z_top -> z1
+
+    vazio da janela:
+        s_ini -> s_fim
+        z_base -> z_top
+        NAO gerar shell
+
+Para porta:
+    z_base = 0
+    z_top  = altura_porta
+
+Painel:
+    bandeira_porta:
+        s_ini -> s_fim
+        z_top -> z1
+
+Vazio da porta:
+        s_ini -> s_fim
+        0 -> z_top
+        NAO gerar shell
+
+Codigo conceitual:
+
+```python
+def make_panel_from_s_interval(wall, s0, s1, z0, z1, story, panel_type, section):
+    u, n, L = wall_basis(wall.p1_aligned, wall.p2_aligned)
+    origin = wall.p1_aligned
+
+    a = from_local(s0, 0.0, origin, u, n)
+    b = from_local(s1, 0.0, origin, u, n)
+
+    return ShellPanel(
+        name=f"A_{wall.wall_id}_{panel_type}_{story}",
+        wall_id=wall.wall_id,
+        tipo=panel_type,
+        section=section,
+        p1=(a[0], a[1], z0),
+        p2=(b[0], b[1], z0),
+        p3=(b[0], b[1], z1),
+        p4=(a[0], a[1], z1),
+        thickness=wall.thickness,
+        story=story,
+    )
+```
+
+================================================================================
+11. PAVIMENTOS
+================================================================================
+
+O programa deve perguntar:
+    "Ate qual pavimento deseja importar?"
+
+Entrada:
+    num_pavimentos = inteiro
+    altura_pavimento = 2.60 m, editavel
+
+Para cada pavimento i:
+    z_base = (i - 1) * altura_pavimento
+    z_top  = i * altura_pavimento
+
+Nome dos paineis:
+    A_PR1_ALVENARIA_001_P01
+    A_PR1_ALVENARIA_001_P02
+    ...
+
+Se o projeto tiver pavimentos com alturas diferentes no futuro:
+- permitir uma tabela opcional:
+    pavimento, z_base, z_top
+
+================================================================================
+12. PLANILHA EXCEL DE SAIDA
+================================================================================
+
+Gerar uma planilha .xlsx com abas claras.
+
+Abas recomendadas:
+
+1. Resumo_Execucao
+   - arquivo de entrada;
+   - data/hora;
+   - numero de paredes;
+   - numero de vaos;
+   - numero de pavimentos;
+   - altura do pavimento;
+   - se alinhou com estrutura;
+   - tolerancias usadas.
+
+2. Paredes_Base_TQS
+   - parede;
+   - x1_original_m;
+   - y1_original_m;
+   - x2_original_m;
+   - y2_original_m;
+   - espessura_m;
+   - altura_m;
+
+3. Aberturas_TQS
+   - parede;
+   - tipo;
+   - nome;
+   - s_ini_m;
+   - s_fim_m;
+   - x_ini_m;
+   - y_ini_m;
+   - x_fim_m;
+   - y_fim_m;
+   - z_base_m;
+   - z_top_m;
+   - h_bandeira_m;
+
+4. Paredes_Alinhadas
+   - parede;
+   - x1_alinhado_m;
+   - y1_alinhado_m;
+   - x2_alinhado_m;
+   - y2_alinhado_m;
+   - deslocamento_dx_m;
+   - deslocamento_dy_m;
+   - viga_referencia;
+   - status;
+
+5. SAP_Areas_Shell_Detalhadas
+   Colunas minimas:
+   - area_name
+   - parede
+   - pavimento
+   - tipo_painel
+   - section
+   - material
+   - thickness_m
+   - x1_m, y1_m, z1_m
+   - x2_m, y2_m, z2_m
+   - x3_m, y3_m, z3_m
+   - x4_m, y4_m, z4_m
+
+6. SAP_Shell_Sections
+   - section
+   - material
+   - shell_type
+   - thickness_m
+   - bend_thickness_m
+
+7. SAP_Alinhamento_Vigas
+   - parede;
+   - viga;
+   - modo_alinhamento;
+   - offset_aplicado_m;
+   - score;
+   - status;
+
+8. SAP_Encontros_Paredes
+   - parede;
+   - extremidade;
+   - coordenada_antes;
+   - coordenada_depois;
+   - tipo_ajuste;
+   - distancia_corrigida_m;
+
+9. Erros_Avisos
+   - tipo;
+   - item;
+   - mensagem;
+   - severidade.
+
+================================================================================
+13. DXF DE CONFERENCIA
+================================================================================
+
+Gerar DXFs separados:
+
+1. *_paredes_original_tqs.dxf
+   - geometria original das paredes lida do TQS.
+
+2. *_paredes_detalhado_planta_metros.dxf
+   - portas/janelas/peitoris/bandeiras em planta.
+
+3. *_estrutura_referencia.dxf
+   - vigas e elementos de referencia extraidos da planilha da estrutura.
+
+4. *_sap_alinhado_vigas_planta_metros.dxf
+   - geometria final alinhada que sera usada no SAP.
+
+5. *_sap_paineis_shell_planta_metros.dxf
+   - paineis finais em planta, para identificar buracos/frestas antes de importar.
+
+6. *_paredes_elevacoes_metros.dxf
+   - elevacoes das paredes, mostrando:
+     - alvenaria;
+     - portas;
+     - janelas;
+     - peitoris;
+     - bandeiras.
+
+Layers recomendados:
+    par1_alvenaria
+    par2_alvenaria
+    porta_70cm
+    porta_80cm
+    porta_90cm
+    janela_120cm
+    peitoril_janela_120cm
+    bandeira_janela_120cm
+    bandeira_porta_70cm
+    bandeira_porta_80cm
+    bandeira_porta_90cm
+    estrutura_vigas
+    sap_shells_final
+    diagnostico_snap
+
+================================================================================
+14. IMPORTACAO NO SAP2000
+================================================================================
+
+A importacao deve ser feita via Python + COM/API, usando comtypes.
+
+Dependencia:
+    pip install comtypes openpyxl
+
+Observacao importante:
+- Em geral, a arquitetura do Python deve ser compativel com a API COM do SAP2000.
+- Se o SAP2000 for 64 bits, o ideal e usar Python 64 bits.
+- Se o usuario insistir em Python 32 bits, pode falhar em algumas maquinas.
+- O programa deve detectar isso e emitir mensagem clara, nao quebrar silenciosamente.
+
+14.1. Conectar ao SAP aberto
+----------------------------
+
+Codigo base:
+
+```python
+import comtypes.client
+import platform
+import sys
+
+def attach_to_open_sap():
+    attempts = []
+
+    progids = [
+        "CSI.SAP2000.API.SapObject",
+        "SAP2000v1.SapObject",
+    ]
+
+    # Tentativa direta
+    for prog in progids:
+        try:
+            sap_obj = comtypes.client.GetActiveObject(prog)
+            return sap_obj.SapModel
+        except Exception as e:
+            attempts.append(f"GetActiveObject {prog}: {e}")
+
+    # Tentativa via Helper
+    try:
+        helper = comtypes.client.CreateObject("SAP2000v1.Helper")
+        try:
+            helper = helper.QueryInterface(comtypes.gen.SAP2000v1.cHelper)
+        except Exception:
+            pass
+
+        for prog in ["CSI.SAP2000.API.SapObject"]:
+            try:
+                sap_obj = helper.GetObject(prog)
+                return sap_obj.SapModel
+            except Exception as e:
+                attempts.append(f"Helper.GetObject {prog}: {e}")
+    except Exception as e:
+        attempts.append(f"CreateObject SAP2000v1.Helper: {e}")
+
+    msg = [
+        "Nao consegui conectar no SAP2000 aberto.",
+        f"Python: {sys.executable}",
+        f"Arquitetura Python: {platform.architecture()[0]}",
+        "Abra o SAP2000 e um modelo antes de rodar.",
+        "Confira se SAP e programa estao ambos normais ou ambos como administrador.",
+        "Tentativas:",
+        *attempts,
+    ]
+    raise RuntimeError("\n".join(msg))
+```
+
+14.2. Criar/garantir material
+-----------------------------
+
+A criacao exata do material depende da versao do SAP2000 e do tipo de material.
+Para alvenaria, se nao houver definicao avancada, criar um material generico
+ou usar material existente informado pelo usuario.
+
+Sugestao:
+- Primeiro tentar verificar se material existe.
+- Se nao existir, criar material com propriedades minimas ou avisar o usuario.
+
+NAO travar o programa se o material ja existir.
+
+14.3. Criar Shell Sections
+--------------------------
+
+Cada espessura/tipo deve virar uma secao.
+
+Exemplos:
+    ALVENARIA_14CM
+    PEITORIL_JANELA_120CM_14CM
+    BANDEIRA_JANELA_120CM_14CM
+    BANDEIRA_PORTA_70CM_14CM
+    BANDEIRA_PORTA_80CM_14CM
+    BANDEIRA_PORTA_90CM_14CM
+
+Cada secao:
+    AreaType = Shell
+    Type     = Shell-Thick
+    Thickness = espessura
+    BendThick = espessura
+
+O metodo exato pode variar por versao. Conferir no CSI_OAPI_Documentation.chm
+instalado com o SAP2000.
+
+14.4. Criar areas Shell
+-----------------------
+
+Para cada ShellPanel:
+- 4 pontos;
+- coordenadas X/Y/Z em metros;
+- propriedade/section correspondente;
+- nome do painel como UserName, quando possivel.
+
+Codigo conceitual:
+
+```python
+def check_ret(ret, msg):
+    # Algumas chamadas retornam int, outras tuplas.
+    if isinstance(ret, tuple):
+        code = ret[0]
+    else:
+        code = ret
+    if code not in (0, None):
+        raise RuntimeError(f"Erro SAP {msg}: ret={ret}")
+
+def add_area_shell(sap_model, panel):
+    x = [panel.p1[0], panel.p2[0], panel.p3[0], panel.p4[0]]
+    y = [panel.p1[1], panel.p2[1], panel.p3[1], panel.p4[1]]
+    z = [panel.p1[2], panel.p2[2], panel.p3[2], panel.p4[2]]
+
+    name = panel.name
+
+    ret = sap_model.AreaObj.AddByCoord(
+        4,
+        x,
+        y,
+        z,
+        name,
+        panel.section,
+        panel.name,
+        "Global"
+    )
+
+    check_ret(ret, f"AreaObj.AddByCoord {panel.name}")
+    return name
+```
+
+================================================================================
+15. INTERFACE VISUAL
+================================================================================
+
+Usar Tkinter, para nao depender de framework externo.
+
+Campos:
+- Arquivo TQS/ZIP/XLSX de paredes.
+- Planilha estrutura/vigas opcional.
+- Pasta de saida.
+- Ate qual pavimento importar.
+- Altura do pavimento.
+- Espessura da laje.
+- Material SAP.
+- Tolerancia alinhamento parede/viga.
+- Tolerancia encontros.
+- Minimo painel.
+- Checkbox:
+    - Gerar somente planilha/DXF.
+    - Testar sem mexer no SAP.
+    - Importar no SAP aberto.
+    - Alinhar paredes sobre vigas.
+    - Fechar encontros entre paredes.
+    - Aparar rebarbas.
+    - Gerar DXFs de diagnostico.
+
+Botoes:
+- Procurar arquivo TQS/planilha.
+- Procurar planilha estrutura.
+- Buscar automaticamente em uma pasta.
+- Executar.
+- Abrir pasta de saida.
+
+================================================================================
+16. BUSCA AUTOMATICA DE ARQUIVOS
+================================================================================
+
+Quando o usuario escolher uma pasta, procurar:
+
+Arquivos TQS:
+    *.TQS
+    *.zip
+
+Planilhas de parede:
+    *paredes*.xlsx
+    *TQS*.xlsx
+
+Planilhas de estrutura:
+    FOR*.xlsx
+    *estrutura*.xlsx
+    *viga*.xlsx
+    *DXF Corrigido*.xlsx
+
+Criterio:
+- Preferir arquivos mais recentes.
+- Se houver mais de um, mostrar lista para o usuario escolher.
+- Nao escolher silenciosamente quando houver ambiguidade forte.
+
+================================================================================
+17. LEITURA DA PLANILHA DE ESTRUTURA
+================================================================================
+
+O programa deve ser flexivel, pois a planilha pode mudar.
+
+Possiveis abas:
+    VIGAS
+    BARRAS
+    ELEMENTOS
+    NOS
+    PILARES
+
+O leitor deve normalizar nomes de colunas:
+    x1, y1, x2, y2
+    xi, yi, xf, yf
+    inicio_x, inicio_y, fim_x, fim_y
+    no_i, no_j com tabela de nos separada
+
+Se a planilha tiver apenas nos e conectividades:
+- montar coordenadas das barras cruzando com a tabela de nos.
+
+Viga deve ter:
+    name
+    p1
+    p2
+    width, se disponivel
+
+Se nao tiver width:
+- usar width=None
+- nao aplicar offset de face;
+- alinhar por eixo ou por grade/nos.
+
+================================================================================
+18. VALIDACOES AUTOMATICAS
+================================================================================
+
+Antes de importar no SAP, rodar verificacoes:
+
+1. Paineis com comprimento < minimo:
+   - descartar;
+   - registrar aviso.
+
+2. Paineis com altura <= 0:
+   - descartar;
+   - registrar erro.
+
+3. Vaos sobrepostos:
+   - avisar.
+
+4. Paredes sem espessura:
+   - assumir padrao 0.14 m com aviso.
+
+5. Paredes que nao fecharam encontros:
+   - registrar em Diagnostico_Encontros.
+
+6. Area XY zero:
+   - normal para parede vertical em planta, mas area 3D deve ser > 0.
+   - calcular area vertical:
+        comprimento * altura
+
+7. Comparar DXF final com estrutura:
+   - distancia media parede-viga;
+   - maximo desalinhamento;
+   - quantidade de encontros fora da tolerancia.
+
+================================================================================
+19. CRITERIO PARA NAO QUEBRAR PORTAS E JANELAS
+================================================================================
+
+Aberturas nao sao "buracos a fechar".
+Se houver vazio dentro do intervalo de uma porta ou janela, isso esta correto.
+
+Por isso:
+- O algoritmo de fechamento de encontros deve agir nas paredes-base.
+- O algoritmo de paineis deve saber onde estao as aberturas.
+- Nunca usar um algoritmo generico de "fechar todo gap" nos paineis finais,
+  pois isso pode fechar portas ou janelas.
+
+================================================================================
+20. TOLERANCIAS RECOMENDADAS
+================================================================================
+
+Valores iniciais editaveis na interface:
+
+    tolerancia_alinhamento_viga = 0.12 m
+    tolerancia_encontro_parede  = 0.08 m
+    tolerancia_grid_estrutura   = 0.05 m
+    minimo_painel               = 0.05 m
+    tolerancia_angular          = 2 graus
+
+O usuario deve poder alterar.
+
+================================================================================
+21. PONTOS CRITICOS DO DESENVOLVIMENTO
+================================================================================
+
+1. Nao confundir:
+   - eixo da parede TQS;
+   - face da parede;
+   - eixo da viga;
+   - face da viga.
+
+2. Nao fazer correcao por painel.
+   A correcao tem que ser por parede inteira.
+
+3. Nao aplicar offset fixo.
+   Offset deve vir da geometria estrutural ou ser escolhido por score.
+
+4. Sempre gerar DXF de conferencia antes de SAP.
+
+5. Sempre gerar planilha de diagnostico.
+
+6. Nao apagar modelo existente do SAP sem autorizacao.
+   Importar no modelo aberto, adicionando objetos.
+
+7. Permitir prefixo nos objetos importados, por exemplo:
+    TQS_A_PR1_ALVENARIA_001_P01
+
+8. Se rodar novamente, evitar duplicar:
+   - opcao "apagar objetos importados anteriormente";
+   - ou usar prefixo/label para localizar e substituir.
+
+================================================================================
+22. ESTRUTURA DE PASTAS DO PROJETO
+================================================================================
+
+Sugestao:
+
+    tqs_sap_importer/
+        main_gui.py
+        tqs_parser.py
+        geometry.py
+        structure_reader.py
+        alignment.py
+        panel_builder.py
+        excel_writer.py
+        dxf_writer.py
+        sap_importer.py
+        validators.py
+        config.py
+        requirements.txt
+        README.md
+        examples/
+        tests/
+
+================================================================================
+23. REQUIREMENTS.TXT
+================================================================================
+
+Minimo:
+
+    openpyxl
+    comtypes
+
+Opcional:
+    pandas
+    ezdxf
+    shapely
+
+Observacao:
+- Para reduzir problemas de instalacao, da para escrever DXF R12 manualmente
+  sem ezdxf.
+- Shapely ajudaria em operacoes geometricas, mas aumenta dependencia.
+
+================================================================================
+24. TESTES NECESSARIOS
+================================================================================
+
+Criar testes manuais e automaticos:
+
+1. Projeto atual:
+   - TQS-Analise Manual.TQS
+   - FOR0001_estrutura.xlsx
+
+2. Teste sem planilha de estrutura:
+   - deve reproduzir exatamente paredes TQS.
+
+3. Teste com planilha de estrutura:
+   - deve alinhar sem criar buracos.
+
+4. Teste com 3 pavimentos:
+   - conferir z.
+
+5. Teste com 8 pavimentos:
+   - conferir replicacao.
+
+6. Teste de portas:
+   - portas devem virar vazio + bandeira superior.
+
+7. Teste de janelas:
+   - janelas devem virar vazio + peitoril + bandeira superior.
+
+8. Teste de SAP sem importacao:
+   - dry-run deve gerar CSV.
+
+9. Teste de SAP real:
+   - criar areas Shell no modelo aberto.
+
+================================================================================
+25. EXEMPLO DE FLUXO DE EXECUCAO
+================================================================================
+
+Usuario:
+1. Abre programa visual.
+2. Escolhe:
+    TQS-Analise Manual.TQS
+3. Escolhe opcionalmente:
+    FOR0001_estrutura.xlsx
+4. Define:
+    ate pavimento = 8
+    altura pavimento = 2.60
+5. Marca:
+    alinhar sobre vigas
+    fechar encontros
+    gerar DXF diagnostico
+6. Clica:
+    Testar sem SAP
+7. Confere:
+    *_sap_alinhado_vigas_planta_metros.dxf
+    planilha aba SAP_Alinhamento_Vigas
+8. Se estiver OK:
+    abre SAP2000
+    clica Importar no SAP aberto
+
+================================================================================
+26. MENSAGEM PARA O PROGRAMADOR
+================================================================================
+
+O maior cuidado deste projeto nao e "ler o TQS". A leitura ja esta relativamente
+mapeada.
+
+O maior cuidado e a geometria.
+
+A regra de ouro e:
+
+    A parede e a entidade principal.
+    Paineis sao consequencia da parede.
+    Aberturas sao recortes da parede.
+    A estrutura e referencia de alinhamento.
+    O SAP recebe paineis finais.
+
+Portanto:
+
+    TQS -> Wall objects -> Alignment -> Openings -> Panels -> Excel/DXF -> SAP
+
+e nao:
+
+    TQS -> Panels -> Alignment individual -> SAP
+
+================================================================================
+27. REFERENCIAS TECNICAS PARA O PROGRAMADOR
+================================================================================
+
+- Conferir documentacao instalada do SAP2000:
+    CSI_OAPI_Documentation.chm
+  Normalmente fica dentro da pasta de instalacao do SAP2000.
+
+- O metodo de criacao de area por coordenadas e geralmente:
+    AreaObj.AddByCoord(NumberPoints, X, Y, Z, Name, PropName, UserName, CSys)
+
+- A API da CSI e baseada em COM/OAPI e permite automatizar SAP2000, ETABS e
+  CSiBridge. As assinaturas exatas podem variar conforme a versao instalada.
+
+================================================================================
+28. CHECKLIST FINAL PARA ACEITE
+================================================================================
+
+O programa so deve ser considerado pronto quando:
+
+[ ] Le .TQS diretamente.
+[ ] Localiza AE_FRANX.TMP automaticamente.
+[ ] Localiza PtGR_Fer.DAT automaticamente.
+[ ] Extrai paredes em metros.
+[ ] Extrai portas.
+[ ] Extrai janelas.
+[ ] Extrai peitoris.
+[ ] Extrai bandeiras.
+[ ] Gera Excel claro.
+[ ] Gera DXF original.
+[ ] Gera DXF alinhado.
+[ ] Le planilha de estrutura.
+[ ] Alinha parede inteira, nao painel.
+[ ] Fecha encontros sem fechar portas/janelas.
+[ ] Pergunta pavimento final.
+[ ] Replica pavimentos corretamente.
+[ ] Cria Shell Sections.
+[ ] Cria areas Shell no SAP.
+[ ] Nao duplica objetos em reexecucao, ou da opcao de substituir.
+[ ] Gera log completo de erros.
+[ ] Funciona em outro projeto sem offset fixo.

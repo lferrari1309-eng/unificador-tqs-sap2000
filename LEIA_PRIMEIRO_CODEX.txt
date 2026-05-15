@@ -1,0 +1,28 @@
+PACOTE PARA CODEX - UNIFICADOR TQS / SAP2000
+
+Use este pacote como base do projeto.
+
+Arquivos principais:
+1) PROMPT_CODEX_UNIFICAR_TQS_SAP2000.txt
+   - Prompt mestre para colar no Codex.
+
+2) por_excel_dxf_sap_tool_v12_ORIENTACAO_POR(1).zip
+   - Código-base validado do fluxo .POR -> Excel -> DXF -> SAP2000.
+
+3) REPASSE_PROGRAMADOR_TQS_POR_EXCEL_DXF_SAP_V12(1).txt
+   - Documentação técnica do fluxo .POR.
+
+4) documentacao_programador_tqs_sap_v14_6(1).txt
+   - Documentação/código do importador de cargas TQS -> SAP2000 v14.6.
+
+5) briefing_programador_tqs_alvenaria_sap2000(1).txt
+   - Briefing técnico do módulo de alvenaria/shells.
+
+Estratégia recomendada:
+- Subir este pacote em um repositório privado no GitHub.
+- Conectar o GitHub ao Codex.
+- No Codex, colar o conteúdo do PROMPT_CODEX_UNIFICAR_TQS_SAP2000.txt.
+- Pedir para ele trabalhar em fases:
+  Fase 1: interface com abas + integração do módulo .POR.
+  Fase 2: integração do módulo de cargas TQS v14.6.
+  Fase 3: integração do módulo de alvenaria/shells.

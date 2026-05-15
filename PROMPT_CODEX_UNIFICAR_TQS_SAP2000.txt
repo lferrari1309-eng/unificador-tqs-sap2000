@@ -1,0 +1,533 @@
+PROMPT PARA CODEX — UNIFICAR 3 PROGRAMAS TQS / SAP2000 EM UM PROGRAMA WINDOWS
+Autor do briefing: Lucas Ferrari + ChatGPT
+Data base: 15/05/2026
+
+================================================================================
+0. CONTEXTO
+================================================================================
+Estou te enviando três frentes de código/documentação que já funcionam parcialmente e precisam virar UM ÚNICO PROGRAMA WINDOWS, com interface gráfica amigável, preferencialmente em Python + Tkinter/ttk, usando abas.
+
+Arquivos que estou anexando ao projeto:
+
+1) por_excel_dxf_sap_tool_v12_ORIENTACAO_POR.zip
+   - Código-fonte real do programa POR -> Excel -> DXF -> SAP2000.
+   - Já possui scripts em /scripts e vários .bat de arrastar-e-soltar.
+
+2) REPASSE_PROGRAMADOR_TQS_POR_EXCEL_DXF_SAP_V12.txt
+   - Documentação técnica do programa POR -> Excel -> DXF -> SAP2000.
+   - Explica fluxos, limitações, dependências e regras importantes.
+
+3) briefing_programador_tqs_alvenaria_sap2000.txt
+   - Briefing técnico para o programa de alvenaria estrutural TQS -> Excel/DXF -> SAP2000.
+   - Explica leitura de paredes, portas, janelas, peitoris, bandeiras e importação como áreas Shell no SAP2000.
+
+4) documentacao_programador_tqs_sap_v14_6.txt
+   - Documentação técnica do programa TQS + XLSX Joint Coordinates -> SAP2000 v14.6.
+   - Importa carregamentos verticais de alvenaria do TQS para nós reais do SAP2000 usando XLSX exportado da tabela Joint Coordinates.
+
+A missão principal é transformar esses programas em uma única aplicação chamada, por exemplo:
+
+    TQS SAP2000 Studio
+
+ou
+
+    Integrador TQS / SAP2000
+
+================================================================================
+1. OBJETIVO PRINCIPAL
+================================================================================
+Criar uma aplicação Windows única, com interface gráfica simples e robusta, para centralizar estes fluxos:
+
+ABA 1 — CONCRETO ARMADO / PÓRTICO
+    Fluxo base: .POR do TQS -> Excel -> DXF -> DXF corrigido -> Excel corrigido -> SAP2000.
+    Deve aproveitar o código da V12_ORIENTACAO_POR.
+
+ABA 2 — ALVENARIA ESTRUTURAL / SHELLS
+    Fluxo base: .TQS ou .ZIP do TQS -> leitura de paredes, portas, janelas, peitoris e bandeiras -> Excel/DXF de conferência -> alinhamento com estrutura -> áreas Shell no SAP2000.
+    Deve seguir a lógica do briefing de alvenaria estrutural.
+
+ABA 3 — CARGAS DE ALVENARIA
+    Fluxo base: .TQS + XLSX exportado do SAP2000 com Joint Coordinates -> cargas nodais equivalentes -> Load Patterns Caso 1, Caso 2, Caso 3 e Caso 4 no SAP2000.
+    Deve aproveitar a lógica v14.6.
+
+ABA 4 — DIAGNÓSTICO / CONFIGURAÇÕES / LOGS
+    Checar Python, arquitetura 32/64 bits, dependências, SAP2000 COM/OAPI, pasta de saída, unidades, tolerâncias globais, logs e relatórios.
+
+================================================================================
+2. PRINCÍPIO MAIS IMPORTANTE
+================================================================================
+NÃO reescrever tudo do zero de uma vez.
+
+Primeiro, preservar os scripts que já funcionam e criar uma camada visual que chama essas rotinas.
+Depois, modularizar aos poucos.
+
+O programa final deve ser organizado como:
+
+    app.py                         -> programa principal com Tkinter/ttk Notebook
+    core/
+        por_pipeline.py            -> funções do fluxo POR/Excel/DXF/SAP
+        alvenaria_pipeline.py      -> funções do fluxo paredes/shells
+        cargas_pipeline.py         -> funções do fluxo cargas v14.6
+        sap_api.py                 -> conexão comum SAP2000 COM/OAPI
+        config.py                  -> configurações globais
+        logging_utils.py           -> logs padronizados
+    gui/
+        main_window.py             -> janela principal
+        tab_por.py                 -> aba concreto armado / POR
+        tab_alvenaria.py           -> aba alvenaria / shells
+        tab_cargas.py              -> aba cargas nodais
+        tab_diagnostico.py         -> aba diagnóstico
+    outputs/
+    logs/
+    tests/
+    requirements.txt
+    README.md
+    instalar_dependencias.bat
+    rodar_programa.bat
+
+================================================================================
+3. REQUISITOS GERAIS DA INTERFACE
+================================================================================
+Usar Python + Tkinter/ttk para evitar dependências pesadas.
+
+A janela principal deve ter:
+
+- Título: Integrador TQS / SAP2000
+- Tamanho inicial confortável, por exemplo 1280 x 850.
+- Interface em abas usando ttk.Notebook.
+- Campos com botões “Selecionar arquivo”.
+- Botões de execução claros.
+- Caixa de log visível em cada aba ou log geral na parte inferior.
+- Barra de progresso simples, mesmo que indeterminada.
+- Botão “Abrir pasta de saída”.
+- Botão “Abrir log”.
+- Mensagens claras em português.
+- Nunca travar silenciosamente.
+- Quando der erro, mostrar:
+    - o que falhou;
+    - arquivo envolvido;
+    - sugestão prática;
+    - caminho do log.
+
+================================================================================
+4. ABA 1 — CONCRETO ARMADO / PÓRTICO
+================================================================================
+Basear no pacote:
+
+    por_excel_dxf_sap_tool_v12_ORIENTACAO_POR.zip
+
+Fluxos existentes que devem virar botões na aba:
+
+1) Gerar Excel a partir do .POR
+    Entrada: FOR0001.POR
+    Saída: FOR0001_estrutura.xlsx
+    Equivalente ao BAT 02_ARRASTE_POR_AQUI_GERA_EXCEL.bat
+
+2) Gerar DXF de conferência a partir do Excel
+    Entrada: *_estrutura.xlsx
+    Saída: *_estrutura.dxf
+    Equivalente ao BAT 03_ARRASTE_EXCEL_AQUI_GERA_DXF.bat
+
+3) Gerar DXF para correção no CAD
+    Entrada: *_estrutura.xlsx
+    Saída: *_PARA_CORRIGIR_NO_CAD.dxf
+    Equivalente ao BAT 03B_ARRASTE_EXCEL_AQUI_GERA_DXF_PARA_CORRIGIR_NO_CAD.bat
+
+4) Converter DXF corrigido para Excel corrigido
+    Entrada: DXF corrigido
+    Saída: Excel corrigido
+    Equivalente ao BAT 09_ARRASTE_DXF_CORRIGIDO_AQUI_GERA_EXCEL_CORRIGIDO.bat
+
+5) Simular importação SAP2000
+    Entrada: Excel
+    Saída: preview TXT
+    Equivalente ao BAT 05_ARRASTE_EXCEL_AQUI_SIMULA_IMPORTACAO_SAP.bat
+
+6) Importar no SAP2000 aberto sem apagar nada
+    Entrada: Excel
+    Ação: conecta no SAP já aberto e insere elementos incrementalmente
+    Equivalente ao BAT 10_ARRASTE_EXCEL_AQUI_INSERE_NO_SAP_ABERTO_SEM_APAGAR.bat
+
+Pontos obrigatórios desta aba:
+
+- Manter a filosofia Excel como camada auditável.
+- Não apagar modelo existente no SAP2000 no modo incremental.
+- Não chamar InitializeNewModel, NewBlank ou reset geral no modo incremental.
+- Reaproveitar nós existentes por tolerância.
+- Evitar duplicar barras coincidentes.
+- Manter vigas pelo topo do nível usando insertion point / cardinal point top center.
+- Manter orientação dos pilares vinda do .POR usando coluna angulo_graus.
+- Permitir atualizar elementos existentes quando rodar novamente.
+- Gerar relatório comparativo: elementos criados, pulados, atualizados e falhos.
+
+Campos sugeridos:
+
+- Arquivo .POR
+- Planilha Excel de estrutura
+- DXF corrigido
+- Pasta de saída
+- Tolerância nós: padrão 0.005 m
+- Checkbox: importar no SAP aberto sem apagar nada
+- Checkbox: atualizar existentes
+- Checkbox: vigas pelo topo
+- Cardinal point vigas: padrão 8
+- Botões de execução separados para cada etapa
+
+================================================================================
+5. ABA 2 — ALVENARIA ESTRUTURAL / SHELLS
+================================================================================
+Basear no briefing:
+
+    briefing_programador_tqs_alvenaria_sap2000.txt
+
+Objetivo:
+Criar modelo de alvenaria estrutural no SAP2000 a partir do TQS, usando áreas Shell verticais.
+
+Entradas:
+
+- Arquivo .TQS ou .ZIP do TQS
+- Planilha de estrutura opcional, por exemplo FOR0001_estrutura.xlsx
+- Pavimento inicial/final ou “até qual pavimento importar”
+- Altura do pavimento
+- Espessura da laje
+- Material SAP
+- Pasta de saída
+
+Arquivos internos TQS que o programa deve localizar recursivamente:
+
+- AE_FRANX.TMP
+- PtGR_Fer.DAT
+- AE_PJNs.TAE
+- PORTAS.DAT
+- JANELAS.DAT
+- Pr1.LIN, Pr2.LIN etc., se necessário como conferência
+
+Regras críticas:
+
+1) A parede é a entidade principal.
+2) Aberturas são recortes da parede.
+3) Peitoris e bandeiras são consequência da parede.
+4) O alinhamento deve ocorrer na parede inteira.
+5) NÃO alinhar painel por painel.
+6) NÃO usar offset fixo de 0.055 m.
+7) A estrutura/concreto armado é apenas referência de alinhamento.
+8) O SAP recebe os painéis finais.
+
+Pipeline correto:
+
+    TQS -> Wall objects -> Alignment -> Openings -> Panels -> Excel/DXF -> SAP
+
+E NÃO:
+
+    TQS -> Panels -> Alignment individual -> SAP
+
+Implementar/organizar dataclasses semelhantes a:
+
+- Wall
+- Opening
+- BeamRef
+- ShellPanel
+
+Geração de saídas:
+
+- Excel de conferência das paredes
+- CSV de paredes, aberturas e painéis
+- DXF original TQS
+- DXF detalhado com portas/janelas
+- DXF alinhado com vigas/estrutura
+- DXF final para SAP
+- Relatório de alinhamento
+
+Importação SAP:
+
+- Conectar no SAP2000 aberto via COM/OAPI.
+- Criar/garantir materiais.
+- Criar Shell Sections por espessura/tipo.
+- Criar áreas Shell verticais por pavimento com AreaObj.AddByCoord.
+- Portas e janelas devem ser vazios, não painéis cheios.
+- Janelas devem gerar peitoril + vazio + bandeira superior.
+- Portas devem gerar vazio + bandeira superior.
+
+Campos sugeridos:
+
+- Arquivo TQS/ZIP
+- Planilha estrutura opcional
+- Até pavimento
+- Altura pavimento: padrão 2.60 m
+- Espessura parede, se precisar fallback
+- Material SAP
+- Tolerância alinhamento parede/viga: padrão 0.12 m para busca de candidatos
+- Tolerância angular: padrão 2 graus
+- Tolerância encontros
+- Mínimo painel
+- Checkbox: gerar somente Excel/DXF
+- Checkbox: testar sem mexer no SAP
+- Checkbox: importar no SAP aberto
+- Checkbox: alinhar paredes sobre vigas
+- Checkbox: fechar encontros entre paredes
+- Checkbox: aparar rebarbas
+- Checkbox: gerar DXFs de diagnóstico
+
+================================================================================
+6. ABA 3 — CARGAS DE ALVENARIA
+================================================================================
+Basear no arquivo:
+
+    documentacao_programador_tqs_sap_v14_6.txt
+
+Objetivo:
+Importar carregamentos verticais de alvenaria estrutural do TQS para nós reais do SAP2000.
+
+Entradas:
+
+- Arquivo .TQS
+- XLSX exportado do SAP2000 com tabela Joint Coordinates
+- Piso
+- Z do pavimento
+- Pasta de saída
+
+Lógica:
+
+    .TQS -> CRG_A001/A002/A003/A004 -> linhas de carga q [tf/m]
+    XLSX -> Joint + GlobalX + GlobalY + GlobalZ
+    Linha de carga + joints -> carga nodal equivalente
+    SAP2000 API -> PointObj.SetLoadForce(Joint, LoadPattern, F3)
+
+Conceito:
+
+    F_total = q * L
+    F_joint = q * comprimento_tributario
+    F3 = -F_joint
+
+O sinal negativo é obrigatório porque carga gravitacional atua para baixo no Global Z do SAP2000.
+
+Casos:
+
+    CRG_A001.LST -> Caso 1 -> Load Pattern “Caso 1”
+    CRG_A002.LST -> Caso 2 -> Load Pattern “Caso 2”
+    CRG_A003.LST -> Caso 3 -> Load Pattern “Caso 3”
+    CRG_A004.LST -> Caso 4 -> Load Pattern “Caso 4”
+
+Regra de segurança:
+
+- Avisar que Caso 1 é aproximadamente Caso 2 + Caso 3 + Caso 4.
+- Não somar Caso 1 + Caso 2 + Caso 3 + Caso 4 em combinações sem alerta.
+- Criar bloqueio/aviso visual se o usuário marcar Caso 1 junto com 2/3/4 para análise combinada.
+
+Tolerâncias padrão:
+
+- Tol. eixo linha = 0.005 m
+- Tol. extremidade = 0.005 m
+- Tol. Z = 0.005 m
+- Fallback eixo = 0.060 m
+
+Regras de desempenho:
+
+- Não ler XLSX inteiro ao selecionar arquivo.
+- Ler XLSX filtrado pelo Z.
+- Usar openpyxl em modo streaming / iter_rows.
+- Exibir quantos joints foram lidos no Z filtrado.
+
+Saídas obrigatórias:
+
+- 01_xlsx_joint_coordinates_lidos.csv
+- 02_cargas_lineares_tqs.csv
+- 03_match_joints_cargas.csv
+- 04_trechos_sem_joints.csv
+- 05_resumo.txt
+- 06_cargas_finais_somadas_por_joint.csv
+
+Melhorias obrigatórias:
+
+- Botão para limpar/remover cargas existentes dos Load Patterns antes de reaplicar.
+- Botão “Analisar / prévia sem aplicar”.
+- Botão “Importar cargas no SAP2000”.
+- Dry-run.
+- Relatório por parede: total linear x total nodal aplicado.
+- Alerta se diferença entre total linear e nodal for maior que tolerância definida.
+- Visualização DXF/HTML mostrando trechos casados e trechos sem joint, se possível.
+
+================================================================================
+7. ABA 4 — DIAGNÓSTICO / CONFIGURAÇÕES / LOGS
+================================================================================
+Esta aba deve centralizar:
+
+- Testar Python.
+- Mostrar caminho do Python usado.
+- Mostrar arquitetura 32/64 bits.
+- Testar openpyxl.
+- Testar comtypes.
+- Testar pywin32.
+- Testar conexão com SAP2000 aberto.
+- Mostrar possíveis ProgIDs testados:
+    - CSI.SAP2000.API.SapObject
+    - SAP2000v1.SapObject
+    - SAP2000v1.Helper
+- Avisar se Python 32 bits estiver sendo usado com SAP2000 64 bits.
+- Botão para instalar/reparar dependências.
+- Editor simples de configurações globais.
+- Botão abrir pasta logs.
+- Botão abrir pasta outputs.
+
+================================================================================
+8. SAP2000 API / COM — REGRA COMUM
+================================================================================
+Criar um módulo comum core/sap_api.py para todos os fluxos.
+
+Funções desejadas:
+
+- attach_to_open_sap()
+- set_units(unit_name)
+- ensure_material(...)
+- ensure_frame_section(...)
+- ensure_shell_section(...)
+- add_or_reuse_point(...)
+- add_or_update_frame(...)
+- add_area_shell(...)
+- set_frame_local_axes(...)
+- set_frame_insertion_point(...)
+- set_point_load_force(...)
+- remove_loads_from_patterns(...)
+- create_or_get_group(...)
+
+Regras:
+
+- Tentar com comtypes.
+- Se falhar, tentar pywin32 quando possível.
+- Nunca quebrar silenciosamente.
+- Capturar códigos de retorno da OAPI.
+- Aceitar variações de assinatura entre versões do SAP2000.
+- Logs claros para cada chamada importante.
+
+================================================================================
+9. PADRÃO DE LOGS E RELATÓRIOS
+================================================================================
+Todo fluxo deve gerar:
+
+- Log .txt detalhado.
+- Resumo .txt para o usuário.
+- CSVs de conferência.
+- Mensagem final com:
+    - sucesso/falha;
+    - arquivos gerados;
+    - quantidades;
+    - avisos;
+    - próximos passos de conferência no SAP2000.
+
+Nada deve ficar só no console.
+
+================================================================================
+10. ORDEM DE IMPLEMENTAÇÃO SUGERIDA
+================================================================================
+Não tente resolver tudo de uma vez. Faça em etapas pequenas.
+
+ETAPA 1 — Preparar estrutura do projeto
+- Descompactar o ZIP da V12.
+- Criar app.py com Tkinter Notebook.
+- Criar quatro abas vazias.
+- Criar sistema de logs.
+- Criar requirements.txt unificado.
+- Criar rodar_programa.bat.
+
+ETAPA 2 — Integrar ABA 1 por chamadas aos scripts existentes
+- Importar ou chamar funções já existentes em scripts/.
+- Manter compatibilidade com os .bat antigos.
+- Garantir que o fluxo antigo continue funcionando.
+
+ETAPA 3 — Integrar ABA 3 cargas v14.6
+- Criar core/cargas_pipeline.py reaproveitando v14_core.py, sap_v14.py e tqs_xlsx_joints_importador_v14.py.
+- Transformar a tela v14.6 em uma aba dentro do programa principal.
+- Preservar exatamente a lógica já validada.
+
+ETAPA 4 — Criar esqueleto funcional da ABA 2 alvenaria/shells
+- Implementar primeiro leitura TQS + Excel/DXF de conferência + dry-run.
+- Só depois implementar importação SAP real.
+- A geometria deve respeitar a regra: alinhar parede inteira antes dos painéis.
+
+ETAPA 5 — Refatorar SAP API comum
+- Extrair conexão e funções comuns para core/sap_api.py.
+- Fazer as abas usarem o mesmo módulo.
+- Manter fallback caso alguma versão do SAP2000 aceite assinatura diferente.
+
+ETAPA 6 — Testes e empacotamento
+- Testar com os projetos reais já validados.
+- Criar README.
+- Criar PyInstaller opcional para gerar .exe.
+- Manter também opção de rodar via Python.
+
+================================================================================
+11. CRITÉRIOS DE ACEITE
+================================================================================
+O programa só deve ser considerado pronto quando:
+
+[ ] Abre em Windows com duplo clique em rodar_programa.bat.
+[ ] Interface possui abas claras.
+[ ] Aba POR gera Excel a partir de .POR.
+[ ] Aba POR gera DXF.
+[ ] Aba POR lê DXF corrigido e volta para Excel.
+[ ] Aba POR simula importação SAP.
+[ ] Aba POR importa incrementalmente no SAP aberto sem apagar modelo.
+[ ] Vigas entram pelo topo.
+[ ] Pilares preservam orientação quando possível.
+[ ] Aba alvenaria lê .TQS/.ZIP.
+[ ] Aba alvenaria localiza AE_FRANX.TMP automaticamente.
+[ ] Aba alvenaria extrai paredes, portas, janelas, peitoris e bandeiras.
+[ ] Aba alvenaria gera Excel/DXF de conferência.
+[ ] Aba alvenaria alinha parede inteira, não painel isolado.
+[ ] Aba alvenaria não usa offset fixo de 0.055 m.
+[ ] Aba alvenaria importa áreas Shell no SAP aberto, quando habilitado.
+[ ] Aba cargas lê .TQS e XLSX Joint Coordinates.
+[ ] Aba cargas filtra XLSX por Z sem travar.
+[ ] Aba cargas gera os 6 arquivos de conferência.
+[ ] Aba cargas aplica Caso 1, Caso 2, Caso 3 e Caso 4 nos Load Patterns corretos.
+[ ] Aba cargas usa F3 negativo em tf.
+[ ] Aba cargas possui prévia/dry-run antes de aplicar.
+[ ] Aba diagnóstico testa dependências e conexão SAP.
+[ ] Todos os erros geram log claro.
+[ ] O programa funciona sem depender dos .bat antigos, mas os .bat antigos podem continuar existindo.
+
+================================================================================
+12. CUIDADOS PARA NÃO QUEBRAR O QUE JÁ FUNCIONA
+================================================================================
+1) Não apagar nem substituir a lógica existente sem criar backup.
+2) Não mudar nomes de colunas das planilhas sem criar compatibilidade.
+3) Não remover os scripts antigos na primeira versão.
+4) Não criar dependências pesadas sem necessidade.
+5) Não aplicar cargas no SAP sem prévia/dry-run.
+6) Não usar offset fixo para alinhamento de paredes.
+7) Não apagar o modelo SAP aberto no modo incremental.
+8) Não somar Caso 1 com Caso 2/3/4 sem aviso explícito.
+9) Não esconder erros de COM/OAPI.
+10) Não assumir que todos os projetos TQS terão exatamente a mesma estrutura interna.
+
+================================================================================
+13. ENTREGA ESPERADA
+================================================================================
+Entregar:
+
+1) Código-fonte organizado.
+2) Aplicação Windows em Python com abas.
+3) README.md com passo a passo.
+4) requirements.txt.
+5) instalar_dependencias.bat.
+6) rodar_programa.bat.
+7) logs/ e outputs/ criados automaticamente.
+8) Compatibilidade com os arquivos e fluxos já existentes.
+9) Lista de limitações conhecidas.
+10) Checklist de teste manual.
+
+================================================================================
+14. PRIMEIRA TAREFA QUE VOCÊ DEVE EXECUTAR AGORA
+================================================================================
+Antes de codar qualquer coisa grande:
+
+1) Analise o ZIP da V12 e identifique os scripts/funções reutilizáveis.
+2) Analise os dois briefings/documentações.
+3) Crie a estrutura base do novo projeto.
+4) Crie a janela principal com quatro abas.
+5) Integre primeiro a Aba 1 chamando os scripts já existentes.
+6) Não implemente a Aba 2 inteira ainda; crie apenas a interface e stubs com logs.
+7) Integre depois a Aba 3 com a lógica v14.6.
+8) Em cada etapa, mantenha o programa executável.
+
+Quero uma evolução incremental e segura, sem quebrar o que já está funcionando.

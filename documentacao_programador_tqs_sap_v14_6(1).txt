@@ -1,0 +1,1800 @@
+DOCUMENTAÇÃO TÉCNICA PARA PROGRAMADOR
+Programa: TQS + XLSX Joint Coordinates -> SAP2000
+Versão base: v14.6
+Data: 15/05/2026 18:41
+
+===============================================================================
+1. OBJETIVO
+===============================================================================
+
+Rotina para importar carregamentos verticais de alvenaria estrutural do TQS para
+um modelo existente no SAP2000.
+
+Entradas:
+- Arquivo .TQS do TQS
+- Planilha .XLSX exportada do SAP2000 com a tabela "Joint Coordinates"
+
+Saída:
+- Cargas nodais aplicadas nos Load Patterns do SAP2000:
+  Caso 1, Caso 2, Caso 3 e Caso 4
+
+A lógica final é:
+.TQS -> linhas de carga q [tf/m]
+XLSX -> Joint + GlobalX + GlobalY + GlobalZ
+Linha de carga + joints -> carga nodal equivalente
+SAP2000 API -> PointObj.SetLoadForce(Joint, LoadPattern, F3)
+
+===============================================================================
+2. CONCEITO ESTRUTURAL
+===============================================================================
+
+O TQS fornece carregamentos lineares em tf/m.
+O SAP recebe cargas pontuais nos joints em tf.
+
+Para cada linha de carga:
+
+    F_total = q * L
+
+onde:
+    q = carga linear [tf/m]
+    L = comprimento da linha [m]
+
+Para cada joint sobre a linha:
+
+    F_joint = q * comprimento_tributario
+
+No SAP:
+
+    F3 = -F_joint
+
+O sinal negativo é correto porque o eixo global Z positivo é para cima.
+Logo, carga vertical gravitacional para baixo entra negativa.
+
+Exemplo:
+    q = 10,97 tf/m
+    espaçamento entre joints ≈ 0,20 m
+
+    F_joint ≈ 10,97 * 0,20 = 2,194 tf
+    F3 no SAP ≈ -2,194 tonf
+
+===============================================================================
+3. CASOS DE CARGA
+===============================================================================
+
+O programa lê:
+
+    CRG_A001.LST -> Caso 1
+    CRG_A002.LST -> Caso 2
+    CRG_A003.LST -> Caso 3
+    CRG_A004.LST -> Caso 4
+
+No SAP, a versão final deve lançar em:
+
+    Caso 1 -> Load Pattern "Caso 1"
+    Caso 2 -> Load Pattern "Caso 2"
+    Caso 3 -> Load Pattern "Caso 3"
+    Caso 4 -> Load Pattern "Caso 4"
+
+Atenção:
+    Caso 1 é aproximadamente a soma de Caso 2 + Caso 3 + Caso 4.
+    Para análise, usar Caso 1 OU usar 2+3+4.
+    Não somar Caso 1 + Caso 2 + Caso 3 + Caso 4.
+
+===============================================================================
+4. ARQUIVOS GERADOS
+===============================================================================
+
+01_xlsx_joint_coordinates_lidos.csv
+    Joints lidos do XLSX.
+
+02_cargas_lineares_tqs.csv
+    Linhas de carga lidas do .TQS.
+
+03_match_joints_cargas.csv
+    Cada contribuição de linha de carga em cada joint.
+
+04_trechos_sem_joints.csv
+    Linhas que não encontraram joint.
+
+05_resumo.txt
+    Resumo geral.
+
+06_cargas_finais_somadas_por_joint.csv
+    Arquivo mais importante.
+    Mostra exatamente o valor final lançado no SAP por case + joint.
+
+===============================================================================
+5. TOLERÂNCIAS E FALLBACK
+===============================================================================
+
+Valores finais usados com bom resultado:
+
+    Tol. eixo linha = 0.005 m
+    Tol. extremidade = 0.005 m
+    Tol. Z = 0.005 m
+    Fallback eixo = 0.060 m
+
+O programa primeiro tenta casar a linha com joints usando tolerância normal.
+Se não achar nenhum joint naquele trecho, tenta novamente com fallback.
+
+Motivo:
+    em alguns pontos a linha do TQS pode estar levemente deslocada dos joints do
+    SAP, por exemplo diferença de 5 cm. O fallback resolve isso.
+
+Cuidado:
+    fallback muito alto pode pegar nó de parede vizinha.
+    Conferir sempre o arquivo 03_match_joints_cargas.csv.
+
+===============================================================================
+6. PONTOS DE ATENÇÃO
+===============================================================================
+
+1. Apagar ou ignorar Load Patterns antigos:
+    TQS_CASO_1
+    TQS_CASO_2
+    TQS_CASO_3
+    TQS_CASO_4
+
+2. Usar os Load Patterns finais:
+    Caso 1
+    Caso 2
+    Caso 3
+    Caso 4
+
+3. Verificar no SAP:
+    Display > Show Load Assigns > Joint/Point
+    ou
+    Display > Show Tables > Load Assignments > Joint Loads - Force
+
+4. Unidade correta:
+    Tonf, m, C
+
+5. Sinal correto:
+    Force Global Z negativo.
+
+===============================================================================
+7. COMO RODAR
+===============================================================================
+
+1. Abrir SAP2000 com o modelo.
+2. Exportar a tabela Joint Coordinates para XLSX.
+3. Rodar instalar_dependencias.bat.
+4. Rodar rodar_importador_v14.bat.
+5. Selecionar .TQS e XLSX.
+6. Informar o piso e o Z.
+7. Clicar em "Analisar / prévia sem aplicar".
+8. Conferir os CSVs.
+9. Clicar em "IMPORTAR CARGAS NO SAP2000 USANDO JOINTS DO XLSX".
+
+===============================================================================
+8. MELHORIAS RECOMENDADAS PARA PROGRAMADOR
+===============================================================================
+
+1. Botão de limpeza:
+    remover cargas existentes dos Load Patterns antes de reaplicar.
+
+2. Bloqueio lógico:
+    impedir seleção simultânea de Caso 1 com Caso 2/3/4, ou avisar com destaque.
+
+3. Visualização:
+    gerar DXF/HTML mostrando linhas que casaram e linhas sem joint.
+
+4. Indexação espacial:
+    usar KDTree/grid para acelerar busca em modelos grandes.
+
+5. Fallback inteligente:
+    limitar fallback por parede/trecho para evitar pegar joint de parede vizinha.
+
+6. Relatório por parede:
+    total linear x total aplicado por parede e por caso.
+
+7. Teste automático:
+    se diferença entre total linear e nodal for maior que tolerância, mostrar alerta.
+
+===============================================================================
+9. CÓDIGO-FONTE COMPLETO
+===============================================================================
+
+
+
+==========================================================================================
+ARQUIVO: README.md
+==========================================================================================
+
+# TQS + XLSX Joint Coordinates -> SAP2000 v14.6
+
+Esta versão substitui o DXF pelo XLSX exportado do SAP e otimiza a leitura da planilha.
+
+Agora o programa usa diretamente a tabela:
+
+```txt
+Joint Coordinates
+```
+
+com as colunas:
+
+```txt
+Joint
+GlobalX
+GlobalY
+GlobalZ
+```
+
+Isso resolve o problema da v13:
+
+```txt
+coordenada do DXF -> nome real do nó SAP
+```
+
+Na v14, o nome do nó já vem direto do XLSX.
+
+## Fluxo
+
+```txt
+.TQS
+↓
+CRG_A001/A002/A003/A004
+↓
+cargas lineares q tf/m
++
+XLSX SAP
+↓
+Joint + GlobalX + GlobalY + GlobalZ
+↓
+q × comprimento tributário
+↓
+PointObj.SetLoadForce(Joint, ...)
+```
+
+## Como usar
+
+1. Abra o SAP2000 com o modelo.
+2. Exporte a tabela `Joint Coordinates` para XLSX.
+3. Rode:
+
+```bat
+rodar_importador_v14.bat
+```
+
+4. Selecione:
+   - arquivo `.TQS`;
+   - arquivo `.XLSX` do SAP.
+5. Escolha o piso.
+6. Informe o nível Z.
+7. Marque o caso desejado:
+   - Caso 1 para carga vertical total;
+   - ou Casos 2+3+4 separados.
+8. Clique em `Analisar / prévia sem aplicar`.
+9. Conferindo o resumo, clique em:
+
+```txt
+IMPORTAR CARGAS NO SAP2000 USANDO JOINTS DO XLSX
+```
+
+## Tolerâncias
+
+Como TQS e SAP estão na mesma origem, comece com:
+
+```txt
+Tol. eixo linha = 0.001 m
+Tol. extremidade = 0.001 m
+Tol. Z = 0.001 m
+```
+
+Se não casar todos os trechos, teste:
+
+```txt
+0.005 m
+```
+
+## Saídas
+
+Na pasta de saída:
+
+```txt
+01_xlsx_joint_coordinates_lidos.csv
+02_cargas_lineares_tqs.csv
+03_match_joints_cargas.csv
+04_trechos_sem_joints.csv
+05_resumo.txt
+```
+
+
+## Correção v14.6
+
+Na v14, o programa podia travar porque lia o XLSX inteiro ao selecionar o arquivo.
+
+Na v14.6:
+
+```txt
+Selecionar XLSX = só guarda o caminho
+Ler XLSX filtrado pelo Z = lê apenas os joints daquele nível
+Prévia/importação = também lê filtrando pelo Z
+```
+
+Use:
+
+```txt
+Z = 7.80
+Tol. Z = 0.001
+```
+
+Depois clique em:
+
+```txt
+Ler XLSX filtrado pelo Z
+```
+
+O esperado é ler perto de 200 joints, não os 7458 nós do arquivo inteiro.
+
+
+## Correção v14.6
+
+A v14.6 ainda podia travar porque lia células do Excel uma a uma em modo lento.
+
+A v14.6 usa leitura por streaming (`iter_rows`), bem mais rápida.
+
+Use assim:
+
+```txt
+Z = 7.80
+Tol. Z = 0.001
+Selecionar XLSX
+Ler XLSX filtrado pelo Z
+```
+
+
+## Correção v14.6
+
+A v14.2 estava com o `.bat` procurando:
+
+```bat
+tqs_xlsx_joints_importador_v14.2.py
+```
+
+O arquivo real é:
+
+```bat
+tqs_xlsx_joints_importador_v14.py
+```
+
+Na v14.6 o `.bat` foi corrigido.
+
+
+## Correção v14.6
+
+Agora os casos podem ser lançados exatamente nos Load Patterns existentes do SAP:
+
+```txt
+Caso 1 -> Caso 1
+Caso 2 -> Caso 2
+Caso 3 -> Caso 3
+Caso 4 -> Caso 4
+```
+
+Antes o programa criava/lançava em:
+
+```txt
+TQS_CASO_1
+TQS_CASO_2
+...
+```
+
+Na tela da v14.6 existem campos editáveis para o nome de cada Load Pattern.
+
+
+## Correção v14.6
+
+- Casos 1, 2, 3 e 4 já ficam marcados por padrão.
+- O mapeamento padrão é:
+  - Caso 1 -> Load Pattern `Caso 1`
+  - Caso 2 -> Load Pattern `Caso 2`
+  - Caso 3 -> Load Pattern `Caso 3`
+  - Caso 4 -> Load Pattern `Caso 4`
+- Tolerâncias padrão foram ajustadas para `0.005 m` para evitar perda por arredondamento.
+- O log final mostra quantas cargas foram aplicadas em cada caso.
+
+
+## Correção v14.6
+
+Principais ajustes:
+
+- Adicionado `fallback` para trechos sem joint: primeiro tenta a tolerância normal; se não achar nenhum nó, tenta uma tolerância maior só naquele trecho.
+- Campo novo: `Fallback eixo`, padrão `0.060 m`.
+- Isso corrige casos locais em que a linha de carga do TQS está levemente deslocada do joint do SAP.
+- Adicionado arquivo `06_cargas_finais_somadas_por_joint.csv`.
+- Esse arquivo mostra exatamente o valor final enviado ao SAP por `case + joint`.
+- A criação de combinação agora fica desativada por padrão, para evitar confusão com Caso 1 + Casos 2/3/4.
+
+
+==========================================================================================
+ARQUIVO: requirements.txt
+==========================================================================================
+
+comtypes>=1.2.0
+pywin32>=306
+openpyxl>=3.1.0
+
+
+==========================================================================================
+ARQUIVO: rodar_importador_v14.bat
+==========================================================================================
+
+@echo off
+cd /d "%~dp0"
+echo Iniciando TQS + XLSX Joint Coordinates -> SAP2000 v14.6...
+echo Arquivo principal: tqs_xlsx_joints_importador_v14.py
+echo.
+
+py -3 tqs_xlsx_joints_importador_v14.py
+if errorlevel 1 (
+    echo.
+    echo Falhou usando py -3. Tentando com python...
+    python tqs_xlsx_joints_importador_v14.py
+)
+
+echo.
+echo Se houve erro, veja v14_log.txt ou erro_fatal.txt
+pause
+
+
+==========================================================================================
+ARQUIVO: instalar_dependencias.bat
+==========================================================================================
+
+@echo off
+cd /d "%~dp0"
+py -3 -m pip install --upgrade pip
+py -3 -m pip install -r requirements.txt
+if errorlevel 1 (
+    python -m pip install --upgrade pip
+    python -m pip install -r requirements.txt
+)
+pause
+
+
+==========================================================================================
+ARQUIVO: v14_core.py
+==========================================================================================
+
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import csv
+import math
+import re
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+@dataclass
+class WallGeometry:
+    name: str
+    trechos_cm: List[Tuple[float, float, float, float]]
+    vaos_cm: List[Tuple[float, float, float, float]]
+
+
+@dataclass
+class LinearLoad:
+    case: int
+    piso: int
+    wall: str
+    kind: str
+    segment_index: int
+    label: str
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    q_tf_m: float
+    length_m: float
+
+    @property
+    def total_tf(self) -> float:
+        return self.q_tf_m * self.length_m
+
+
+@dataclass
+class SapJoint:
+    name: str
+    x: float
+    y: float
+    z: float
+    source_row: int
+
+
+@dataclass
+class MatchedJoint:
+    load: LinearLoad
+    joint: SapJoint
+    s_m: float
+    dist_m: float
+    tributary_m: float
+    load_tf_down: float
+    f3_sap: float
+    mode: str = "normal"
+
+
+def safe_float(value) -> float:
+    if value is None:
+        raise ValueError("valor vazio")
+    if isinstance(value, (int, float)):
+        return float(value)
+    txt = str(value).strip().replace(",", ".")
+    return float(txt)
+
+
+def pick_zip_member(names: List[str], suffix: str, prefer_contains: str = "/TERREO/") -> Optional[str]:
+    suffix_u = suffix.upper()
+    candidates = [n for n in names if n.upper().endswith(suffix_u)]
+    if not candidates:
+        return None
+    pref = [n for n in candidates if prefer_contains.upper() in n.upper()]
+    return pref[0] if pref else candidates[0]
+
+
+def parse_ae_franx(zf: zipfile.ZipFile) -> Tuple[str, Dict[str, WallGeometry]]:
+    member = pick_zip_member(zf.namelist(), "AE_FRANX.TMP")
+    if not member:
+        raise FileNotFoundError("Não encontrei AE_FRANX.TMP dentro do .TQS.")
+
+    text = zf.read(member).decode("latin-1", errors="ignore")
+    lines = text.splitlines()
+    walls: Dict[str, WallGeometry] = {}
+
+    i = 0
+    while i < len(lines):
+        m_wall = re.match(r"^\s*(Pr\d+)\b", lines[i], flags=re.I)
+        if not m_wall:
+            i += 1
+            continue
+
+        wall = m_wall.group(1)
+        if i + 1 >= len(lines):
+            break
+
+        nums = re.findall(r"[-+]?\d+(?:\.\d+)?", lines[i + 1])
+        if not nums:
+            i += 1
+            continue
+
+        n_trechos = int(float(nums[0]))
+        trechos: List[Tuple[float, float, float, float]] = []
+        vaos: List[Tuple[float, float, float, float]] = []
+
+        i += 2
+        for _ in range(n_trechos):
+            vals = [safe_float(x) for x in re.findall(r"[-+]?\d+(?:\.\d+)?", lines[i])]
+            if len(vals) >= 4:
+                trechos.append((vals[0], vals[1], vals[2], vals[3]))
+            i += 1
+
+        n_vaos = 0
+        if i < len(lines):
+            nums_v = re.findall(r"[-+]?\d+(?:\.\d+)?", lines[i])
+            if nums_v:
+                n_vaos = int(float(nums_v[0]))
+            i += 1
+
+        for _ in range(n_vaos):
+            if i >= len(lines):
+                break
+            vals = [safe_float(x) for x in re.findall(r"[-+]?\d+(?:\.\d+)?", lines[i])]
+            if len(vals) >= 4:
+                vaos.append((vals[0], vals[1], vals[2], vals[3]))
+            i += 1
+            if i < len(lines):
+                i += 1
+
+        walls[wall] = WallGeometry(wall, trechos, vaos)
+
+    return member, walls
+
+
+def parse_crg_case(zf: zipfile.ZipFile, case: int) -> Tuple[str, Dict[int, Dict[str, List[Dict]]]]:
+    member = pick_zip_member(zf.namelist(), "CRG_A{:03d}.LST".format(case))
+    if not member:
+        raise FileNotFoundError("Não encontrei CRG_A{:03d}.LST dentro do .TQS.".format(case))
+
+    text = zf.read(member).decode("latin-1", errors="ignore")
+    data: Dict[int, Dict[str, List[Dict]]] = {}
+
+    current_piso: Optional[int] = None
+    current_wall: Optional[str] = None
+
+    for raw in text.splitlines():
+        m_piso = re.search(r"---\s*Piso:\s*(\d+)", raw)
+        if m_piso:
+            current_piso = int(m_piso.group(1))
+            data.setdefault(current_piso, {})
+            current_wall = None
+            continue
+
+        m_wall = re.match(r"^\s*(Pr\d+)\s*$", raw.strip(), flags=re.I)
+        if m_wall and current_piso is not None:
+            current_wall = m_wall.group(1)
+            data.setdefault(current_piso, {}).setdefault(current_wall, [])
+            continue
+
+        if current_piso is None or current_wall is None:
+            continue
+
+        line = raw.strip()
+        if not line or line.startswith("-") or line.startswith("TOTAL"):
+            continue
+
+        parts = line.split()
+        if not parts:
+            continue
+
+        is_wall_segment = re.match(r"^[a-z]\b", parts[0], flags=re.I) is not None
+        is_pj = parts[0].upper() == "P/J"
+        if not (is_wall_segment or is_pj):
+            continue
+
+        try:
+            q_total = safe_float(parts[-2])
+        except Exception:
+            continue
+
+        data[current_piso][current_wall].append({
+            "label": parts[0],
+            "kind": "pj" if is_pj else "parede",
+            "q_tf_m": q_total,
+            "raw": raw,
+        })
+
+    return member, data
+
+
+def available_pisos_from_tqs(tqs_path: str, cases=(1, 2, 3, 4)) -> Tuple[Dict[str, str], List[int]]:
+    with zipfile.ZipFile(tqs_path) as zf:
+        members = {}
+        geom_member, _walls = parse_ae_franx(zf)
+        members["geometry"] = geom_member
+
+        pisos = set()
+        for c in cases:
+            member, crg = parse_crg_case(zf, c)
+            members[f"case_{c}"] = member
+            pisos.update(crg.keys())
+
+    return members, sorted(pisos)
+
+
+def build_linear_loads(
+    tqs_path: str,
+    piso: int,
+    selected_cases: List[int],
+    scale: float = 0.01,
+    offset_x: float = 0.0,
+    offset_y: float = 0.0,
+    include_pj: bool = False,
+) -> Tuple[Dict[str, str], List[LinearLoad], List[str]]:
+    warnings: List[str] = []
+    loads: List[LinearLoad] = []
+
+    with zipfile.ZipFile(tqs_path) as zf:
+        geom_member, walls = parse_ae_franx(zf)
+        members = {"geometry": geom_member}
+
+        for case in selected_cases:
+            member, crg = parse_crg_case(zf, case)
+            members[f"case_{case}"] = member
+
+            if piso not in crg:
+                warnings.append(f"Caso {case} não possui Piso {piso}.")
+                continue
+
+            for wall_name, rows in crg[piso].items():
+                geom = walls.get(wall_name)
+                if not geom:
+                    warnings.append(f"Parede {wall_name} aparece em CRG_A{case:03d}, mas não no AE_FRANX.")
+                    continue
+
+                idx_parede = 0
+                idx_pj = 0
+
+                for row in rows:
+                    kind = row["kind"]
+
+                    if kind == "pj":
+                        if not include_pj:
+                            idx_pj += 1
+                            continue
+                        if idx_pj >= len(geom.vaos_cm):
+                            warnings.append(f"{wall_name} caso {case}: P/J sem vão correspondente.")
+                            idx_pj += 1
+                            continue
+                        x1c, y1c, x2c, y2c = geom.vaos_cm[idx_pj]
+                        seg_index = idx_pj + 1
+                        label = "P/J"
+                        idx_pj += 1
+                    else:
+                        if idx_parede >= len(geom.trechos_cm):
+                            warnings.append(f"{wall_name} caso {case}: trecho sem geometria correspondente.")
+                            idx_parede += 1
+                            continue
+                        x1c, y1c, x2c, y2c = geom.trechos_cm[idx_parede]
+                        seg_index = idx_parede + 1
+                        label = row["label"]
+                        idx_parede += 1
+
+                    x1 = x1c * scale + offset_x
+                    y1 = y1c * scale + offset_y
+                    x2 = x2c * scale + offset_x
+                    y2 = y2c * scale + offset_y
+                    L = math.hypot(x2 - x1, y2 - y1)
+                    if L <= 1e-9:
+                        continue
+
+                    loads.append(LinearLoad(
+                        case=case,
+                        piso=piso,
+                        wall=wall_name,
+                        kind=kind,
+                        segment_index=seg_index,
+                        label=label,
+                        x1=x1,
+                        y1=y1,
+                        x2=x2,
+                        y2=y2,
+                        q_tf_m=float(row["q_tf_m"]),
+                        length_m=L,
+                    ))
+
+    return members, loads, warnings
+
+
+def normalize_header(value) -> str:
+    if value is None:
+        return ""
+    return re.sub(r"[^A-Z0-9]", "", str(value).upper())
+
+
+def find_header_row_and_columns(ws):
+    """
+    Procura cabeçalho do tipo:
+    Joint | GlobalX | GlobalY | GlobalZ
+    Aceita variações: Joint, JointText, Global X, X, etc.
+    """
+    max_row = min(ws.max_row, 40)
+    max_col = min(ws.max_column, 60)
+
+    for r in range(1, max_row + 1):
+        headers = {}
+        for c in range(1, max_col + 1):
+            h = normalize_header(ws.cell(r, c).value)
+            if h:
+                headers[h] = c
+
+        joint_col = None
+        x_col = None
+        y_col = None
+        z_col = None
+
+        for h, c in headers.items():
+            if h in ("JOINT", "JOINTTEXT", "POINT", "POINTTEXT", "OBJECT", "OBJECTTEXT"):
+                joint_col = c
+            elif h in ("GLOBALX", "X", "XCOORD", "XCOORDINATE"):
+                x_col = c
+            elif h in ("GLOBALY", "Y", "YCOORD", "YCOORDINATE"):
+                y_col = c
+            elif h in ("GLOBALZ", "Z", "ZCOORD", "ZCOORDINATE"):
+                z_col = c
+
+        if joint_col and x_col and y_col and z_col:
+            return r, joint_col, x_col, y_col, z_col
+
+    return None
+
+
+def parse_xlsx_joint_coordinates(path: str, sheet_name_hint: str = "Joint Coordinates", z_filter: Optional[float] = None, z_tol: float = 0.001) -> Tuple[str, List[SapJoint]]:
+    """
+    Leitura otimizada: usa iter_rows em vez de ws.cell dentro de loop.
+    Isso evita travar com planilhas grandes exportadas do SAP.
+    """
+    try:
+        from openpyxl import load_workbook
+    except Exception as exc:
+        raise RuntimeError("Biblioteca openpyxl não instalada. Rode instalar_dependencias.bat.") from exc
+
+    wb = load_workbook(path, read_only=True, data_only=True)
+
+    sheets = list(wb.sheetnames)
+    preferred = [s for s in sheets if sheet_name_hint.upper() in s.upper()]
+    preferred += [s for s in sheets if s not in preferred]
+
+    for sheet_name in preferred:
+        ws = wb[sheet_name]
+        found = find_header_row_and_columns(ws)
+        if not found:
+            continue
+
+        header_row, joint_col, x_col, y_col, z_col = found
+        wanted_cols = [joint_col, x_col, y_col, z_col]
+        max_wanted_col = max(wanted_cols)
+        joints: List[SapJoint] = []
+
+        # iter_rows é muito mais rápido em modo read_only.
+        row_num = header_row + 1
+        for row in ws.iter_rows(min_row=header_row + 1, max_col=max_wanted_col, values_only=True):
+            try:
+                name = row[joint_col - 1] if joint_col - 1 < len(row) else None
+                x = row[x_col - 1] if x_col - 1 < len(row) else None
+                y = row[y_col - 1] if y_col - 1 < len(row) else None
+                z = row[z_col - 1] if z_col - 1 < len(row) else None
+
+                if name is None or x is None or y is None or z is None:
+                    row_num += 1
+                    continue
+
+                zz = safe_float(z)
+                if z_filter is not None and abs(zz - z_filter) > z_tol:
+                    row_num += 1
+                    continue
+
+                joints.append(SapJoint(
+                    name=str(name).strip(),
+                    x=safe_float(x),
+                    y=safe_float(y),
+                    z=zz,
+                    source_row=row_num,
+                ))
+            except Exception:
+                pass
+            row_num += 1
+
+        if joints:
+            try:
+                wb.close()
+            except Exception:
+                pass
+            return sheet_name, joints
+
+    try:
+        wb.close()
+    except Exception:
+        pass
+
+    raise RuntimeError("Não encontrei joints no XLSX para o Z informado. Confira aba, Z e Tol. Z.")
+
+
+def projection_on_segment(px, py, x1, y1, x2, y2):
+    vx = x2 - x1
+    vy = y2 - y1
+    L = math.hypot(vx, vy)
+    if L <= 1e-12:
+        return 0.0, math.hypot(px - x1, py - y1), L
+    ux = vx / L
+    uy = vy / L
+    wx = px - x1
+    wy = py - y1
+    s = wx * ux + wy * uy
+    cx = x1 + s * ux
+    cy = y1 + s * uy
+    d = math.hypot(px - cx, py - cy)
+    return s, d, L
+
+
+def match_joints_to_load(
+    load: LinearLoad,
+    joints: List[SapJoint],
+    z_level: float,
+    z_tol: float,
+    line_tol: float,
+    end_tol: float,
+    mode: str = "normal",
+) -> List[MatchedJoint]:
+    raw = []
+    for j in joints:
+        if abs(j.z - z_level) > z_tol:
+            continue
+
+        s, d, L = projection_on_segment(j.x, j.y, load.x1, load.y1, load.x2, load.y2)
+        if -end_tol <= s <= L + end_tol and d <= line_tol:
+            raw.append((j, max(0.0, min(L, s)), d))
+
+    if not raw:
+        return []
+
+    unique = {}
+    for j, s, d in raw:
+        key = str(j.name)
+        prev = unique.get(key)
+        if prev is None or d < prev[2]:
+            unique[key] = (j, s, d)
+
+    arr = sorted(unique.values(), key=lambda x: x[1])
+
+    if len(arr) == 1:
+        j, s, d = arr[0]
+        trib = load.length_m
+        down = load.q_tf_m * trib
+        return [MatchedJoint(load, j, s, d, trib, down, -down, mode)]
+
+    matched: List[MatchedJoint] = []
+    for i, (j, s, d) in enumerate(arr):
+        left = 0.0 if i == 0 else 0.5 * (arr[i - 1][1] + s)
+        right = load.length_m if i == len(arr) - 1 else 0.5 * (s + arr[i + 1][1])
+        trib = max(0.0, right - left)
+        down = load.q_tf_m * trib
+        matched.append(MatchedJoint(load, j, s, d, trib, down, -down, mode))
+
+    return matched
+
+
+def summarize_totals(loads: List[LinearLoad], matches: List[MatchedJoint]) -> Dict[int, Tuple[float, float]]:
+    totals = {1: [0.0, 0.0], 2: [0.0, 0.0], 3: [0.0, 0.0], 4: [0.0, 0.0]}
+    for l in loads:
+        totals.setdefault(l.case, [0.0, 0.0])[0] += l.total_tf
+    for m in matches:
+        totals.setdefault(m.load.case, [0.0, 0.0])[1] += m.load_tf_down
+    return {k: (v[0], v[1]) for k, v in sorted(totals.items()) if abs(v[0]) > 1e-9 or abs(v[1]) > 1e-9}
+
+
+def write_reports(
+    out_dir: str,
+    members: Dict[str, str],
+    xlsx_sheet: str,
+    joints: List[SapJoint],
+    loads: List[LinearLoad],
+    matches: List[MatchedJoint],
+    skipped: List[LinearLoad],
+    warnings: List[str],
+    applied: int = 0,
+    failed: int = 0,
+    dry_run: bool = True,
+) -> Dict[str, Path]:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+
+    files = {
+        "joints": out / "01_xlsx_joint_coordinates_lidos.csv",
+        "lineares": out / "02_cargas_lineares_tqs.csv",
+        "match": out / "03_match_joints_cargas.csv",
+        "skipped": out / "04_trechos_sem_joints.csv",
+        "summary": out / "05_resumo.txt",
+        "summed": out / "06_cargas_finais_somadas_por_joint.csv",
+    }
+
+    with open(files["joints"], "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["joint", "x", "y", "z", "source_row"])
+        for j in joints:
+            w.writerow([j.name, j.x, j.y, j.z, j.source_row])
+
+    with open(files["lineares"], "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["case", "piso", "wall", "kind", "segment_index", "label", "x1", "y1", "x2", "y2", "q_tf_m", "length_m", "total_tf"])
+        for l in loads:
+            w.writerow([l.case, l.piso, l.wall, l.kind, l.segment_index, l.label, l.x1, l.y1, l.x2, l.y2, l.q_tf_m, l.length_m, l.total_tf])
+
+    with open(files["match"], "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow([
+            "case", "wall", "kind", "segment_index", "label",
+            "joint", "joint_x", "joint_y", "joint_z",
+            "s_m", "dist_m", "tributary_m", "q_tf_m", "load_tf_down", "f3_sap", "mode"
+        ])
+        for m in matches:
+            w.writerow([
+                m.load.case, m.load.wall, m.load.kind, m.load.segment_index, m.load.label,
+                m.joint.name, m.joint.x, m.joint.y, m.joint.z,
+                m.s_m, m.dist_m, m.tributary_m, m.load.q_tf_m, m.load_tf_down, m.f3_sap, m.mode
+            ])
+
+    summed = {}
+    for m in matches:
+        key = (m.load.case, m.joint.name)
+        if key not in summed:
+            summed[key] = {
+                "case": m.load.case,
+                "joint": m.joint.name,
+                "x": m.joint.x,
+                "y": m.joint.y,
+                "z": m.joint.z,
+                "load_tf_down": 0.0,
+                "f3_sap": 0.0,
+                "n_contribuicoes": 0,
+                "modes": set(),
+            }
+        summed[key]["load_tf_down"] += m.load_tf_down
+        summed[key]["f3_sap"] += m.f3_sap
+        summed[key]["n_contribuicoes"] += 1
+        summed[key]["modes"].add(m.mode)
+
+    with open(files["summed"], "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["case", "joint", "x", "y", "z", "load_tf_down_total", "f3_sap_total", "n_contribuicoes", "modes"])
+        for key in sorted(summed):
+            r = summed[key]
+            w.writerow([r["case"], r["joint"], r["x"], r["y"], r["z"], r["load_tf_down"], r["f3_sap"], r["n_contribuicoes"], ",".join(sorted(r["modes"]))])
+
+    with open(files["skipped"], "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["case", "wall", "kind", "segment_index", "label", "x1", "y1", "x2", "y2", "q_tf_m", "length_m", "total_tf"])
+        for l in skipped:
+            w.writerow([l.case, l.wall, l.kind, l.segment_index, l.label, l.x1, l.y1, l.x2, l.y2, l.q_tf_m, l.length_m, l.total_tf])
+
+    totals = summarize_totals(loads, matches)
+    lines = []
+    lines.append("RESUMO V14 - TQS + XLSX JOINT COORDINATES SAP")
+    lines.append("=" * 72)
+    lines.append(f"Aba XLSX usada: {xlsx_sheet}")
+    lines.append("")
+    lines.append("Arquivos TQS usados:")
+    for k, v in members.items():
+        lines.append(f"  {k}: {v}")
+    lines.append("")
+    lines.append(f"Joints XLSX lidos: {len(joints)}")
+    lines.append(f"Trechos/cargas lineares TQS: {len(loads)}")
+    fallback_count = sum(1 for m in matches if m.mode == "fallback")
+    lines.append(f"Linhas nodais geradas: {len(matches)}")
+    lines.append(f"Linhas nodais via fallback: {fallback_count}")
+    lines.append(f"Trechos sem joint: {len(skipped)}")
+    lines.append("")
+    lines.append("{:<8}{:>16}{:>16}{:>16}".format("Caso", "Linear tf", "Nodal tf", "Dif tf"))
+    for c, (lin, nod) in totals.items():
+        lines.append("{:<8}{:>16.3f}{:>16.3f}{:>16.3f}".format(c, lin, nod, lin - nod))
+    lines.append("")
+    lines.append("Aplicação SAP:")
+    lines.append(f"  Dry run: {dry_run}")
+    lines.append(f"  Cargas aplicadas/simuladas por joint-caso: {applied}")
+    lines.append(f"  Falhas SetLoadForce: {failed}")
+    if warnings:
+        lines.append("")
+        lines.append("Avisos:")
+        for w in warnings[:100]:
+            lines.append("  - " + w)
+    lines.append("")
+    lines.append(f"CSV joints: {files['joints']}")
+    lines.append(f"CSV match: {files['match']}")
+    lines.append(f"CSV cargas finais somadas: {files['summed']}")
+    lines.append(f"CSV trechos sem joints: {files['skipped']}")
+    files["summary"].write_text("\n".join(lines), encoding="utf-8")
+
+    return files
+
+
+==========================================================================================
+ARQUIVO: sap_v14.py
+==========================================================================================
+
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import array
+
+
+SAP_UNITS = {
+    "Ton_m_C": 12,
+    "kN_m_C": 6,
+    "kgf_m_C": 8,
+    "N_m_C": 10,
+    "Ton_cm_C": 16,
+    "kN_cm_C": 13,
+}
+
+
+def safe_ret_value(result):
+    if isinstance(result, int):
+        return result
+    if isinstance(result, tuple):
+        ints = [v for v in result if isinstance(v, int)]
+        if ints:
+            if ints[0] == 0 or ints[-1] == 0:
+                return 0
+            return ints[0]
+    return None
+
+
+class SAP2000:
+    def __init__(self, logger=print):
+        self.logger = logger
+        self.sap_object = None
+        self.sap_model = None
+        self.backend = None
+        self.win32com = None
+        self.pythoncom = None
+
+    def connect(self):
+        errors = []
+        progids = ["CSI.SAP2000.API.SapObject", "SAP2000v1.SapObject"]
+
+        def accept(obj, label):
+            if obj is None:
+                raise RuntimeError("GetObject retornou None")
+            model = getattr(obj, "SapModel", None)
+            if model is None:
+                raise RuntimeError("Objeto encontrado, mas SapModel é None")
+            self.sap_object = obj
+            self.sap_model = model
+            self.backend = label
+            self.logger(f"Conectado ao SAP2000 via {label}.")
+            return self.sap_model
+
+        try:
+            import comtypes.client
+            for progid in progids:
+                try:
+                    obj = comtypes.client.GetActiveObject(progid)
+                    return accept(obj, f"comtypes.GetActiveObject({progid})")
+                except Exception as exc:
+                    errors.append(f"comtypes.GetActiveObject({progid}): {exc}")
+        except Exception as exc:
+            errors.append(f"import comtypes: {exc}")
+
+        try:
+            import comtypes.client
+            helper = comtypes.client.CreateObject("SAP2000v1.Helper")
+            try:
+                import comtypes.gen.SAP2000v1 as SAP2000v1
+                helper = helper.QueryInterface(SAP2000v1.cHelper)
+            except Exception as exc:
+                self.logger(f"Aviso: QueryInterface Helper não aplicada: {exc}")
+            for progid in progids:
+                try:
+                    obj = helper.GetObject(progid)
+                    return accept(obj, f"comtypes.Helper.GetObject({progid})")
+                except Exception as exc:
+                    errors.append(f"comtypes.Helper.GetObject({progid}): {exc}")
+        except Exception as exc:
+            errors.append(f"comtypes.Helper: {exc}")
+
+        try:
+            import pythoncom
+            import win32com.client
+            self.pythoncom = pythoncom
+            self.win32com = win32com.client
+            for progid in progids:
+                try:
+                    obj = win32com.client.GetActiveObject(progid)
+                    return accept(obj, f"pywin32.GetActiveObject({progid})")
+                except Exception as exc:
+                    errors.append(f"pywin32.GetActiveObject({progid}): {exc}")
+        except Exception as exc:
+            errors.append(f"import pywin32: {exc}")
+
+        try:
+            import pythoncom
+            import win32com.client
+            self.pythoncom = pythoncom
+            self.win32com = win32com.client
+            helper = win32com.client.Dispatch("SAP2000v1.Helper")
+            for progid in progids:
+                try:
+                    obj = helper.GetObject(progid)
+                    return accept(obj, f"pywin32.Helper.GetObject({progid})")
+                except Exception as exc:
+                    errors.append(f"pywin32.Helper.GetObject({progid}): {exc}")
+        except Exception as exc:
+            errors.append(f"pywin32.Helper: {exc}")
+
+        raise RuntimeError("Não consegui conectar no SAP2000 aberto.\n\n" + "\n".join(errors))
+
+    def set_units(self, unit_name: str):
+        enum = SAP_UNITS.get(unit_name, 12)
+        ret = self.sap_model.SetPresentUnits(enum)
+        self.logger(f"Unidades SAP ajustadas para {unit_name}. Ret={safe_ret_value(ret)}")
+
+    def add_pattern(self, name: str):
+        try:
+            ret = self.sap_model.LoadPatterns.Add(name, 8, 0, True)
+            self.logger(f"Load Pattern verificado/criado: {name} | Ret={safe_ret_value(ret)}")
+        except Exception as exc:
+            self.logger(f"Load Pattern {name}: talvez já exista. {exc}")
+
+    def add_static_case_for_pattern(self, case_name: str, pattern_name: str):
+        try:
+            ret = self.sap_model.LoadCases.StaticLinear.SetCase(case_name)
+            self.logger(f"Load Case linear verificado/criado: {case_name} | Ret={safe_ret_value(ret)}")
+        except Exception as exc:
+            self.logger(f"Aviso: não consegui criar Load Case {case_name}: {exc}")
+            return False
+
+        for load_types, load_names, sfs in [
+            (("Load",), (pattern_name,), (1.0,)),
+            (["Load"], [pattern_name], [1.0]),
+        ]:
+            try:
+                ret = self.sap_model.LoadCases.StaticLinear.SetLoads(case_name, 1, load_types, load_names, sfs)
+                if safe_ret_value(ret) in (0, None):
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def add_combo_linear(self, combo_name: str, case_names):
+        try:
+            self.sap_model.RespCombo.Delete(combo_name)
+        except Exception:
+            pass
+        try:
+            self.sap_model.RespCombo.Add(combo_name, 0)
+        except Exception as exc:
+            self.logger(f"Aviso: não consegui criar combo {combo_name}: {exc}")
+            return False
+        for lc in case_names:
+            try:
+                self.sap_model.RespCombo.SetCaseList(combo_name, 0, lc, 1.0)
+                self.logger(f"Combo {combo_name} recebeu {lc} x 1.0")
+            except Exception as exc:
+                self.logger(f"Aviso Combo {combo_name}, case {lc}: {exc}")
+        return True
+
+    def set_point_load_f3(self, point_name: str, pattern: str, f3: float, replace: bool = True):
+        values = [0.0, 0.0, float(f3), 0.0, 0.0, 0.0]
+        candidates = [array.array("d", values), tuple(values), values]
+
+        if self.backend and self.backend.startswith("pywin32") and self.win32com and self.pythoncom:
+            try:
+                candidates.insert(0, self.win32com.VARIANT(self.pythoncom.VT_ARRAY | self.pythoncom.VT_R8, values))
+            except Exception:
+                pass
+
+        for val in candidates:
+            for signature in ("full", "no_item"):
+                try:
+                    if signature == "full":
+                        ret = self.sap_model.PointObj.SetLoadForce(point_name, pattern, val, bool(replace), "Global", 0)
+                    else:
+                        ret = self.sap_model.PointObj.SetLoadForce(point_name, pattern, val, bool(replace), "Global")
+                    if safe_ret_value(ret) in (0, None):
+                        return True
+                except Exception:
+                    pass
+        return False
+
+
+==========================================================================================
+ARQUIVO: tqs_xlsx_joints_importador_v14.py
+==========================================================================================
+
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import os
+import traceback
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from v14_core import (
+    available_pisos_from_tqs,
+    build_linear_loads,
+    parse_xlsx_joint_coordinates,
+    match_joints_to_load,
+    write_reports,
+)
+from sap_v14 import SAP2000
+
+
+APP_DIR = Path(__file__).resolve().parent
+LOG_FILE = APP_DIR / "v14_log.txt"
+
+
+def log_file(msg):
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(str(msg) + "\n")
+    except Exception:
+        pass
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        try:
+            LOG_FILE.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+        self.title("TQS + XLSX Joint Coordinates -> SAP2000 v14.6 otimizada")
+        self.geometry("1240x860")
+        self.minsize(1080, 700)
+
+        self.tqs_path_var = tk.StringVar()
+        self.xlsx_path_var = tk.StringVar()
+        self.piso_var = tk.StringVar()
+        self.z_var = tk.StringVar(value="7.80")
+        self.scale_var = tk.StringVar(value="0.01")
+        self.offset_x_var = tk.StringVar(value="0.0")
+        self.offset_y_var = tk.StringVar(value="0.0")
+        self.line_tol_var = tk.StringVar(value="0.005")
+        self.end_tol_var = tk.StringVar(value="0.005")
+        self.z_tol_var = tk.StringVar(value="0.005")
+        self.unit_var = tk.StringVar(value="Ton_m_C")
+        self.prefix_var = tk.StringVar(value="TQS_CASO_")
+        self.case1_pattern_var = tk.StringVar(value="Caso 1")
+        self.case2_pattern_var = tk.StringVar(value="Caso 2")
+        self.case3_pattern_var = tk.StringVar(value="Caso 3")
+        self.case4_pattern_var = tk.StringVar(value="Caso 4")
+        self.combo_name_var = tk.StringVar(value="TQS_PK_TOTAL")
+        self.out_dir_var = tk.StringVar(value=str(APP_DIR / "saida_v14"))
+        self.use_fallback_var = tk.BooleanVar(value=True)
+        self.fallback_line_tol_var = tk.StringVar(value="0.060")
+        self.create_combo_var = tk.BooleanVar(value=False)
+
+        self.case1_var = tk.BooleanVar(value=True)
+        self.case2_var = tk.BooleanVar(value=True)
+        self.case3_var = tk.BooleanVar(value=True)
+        self.case4_var = tk.BooleanVar(value=True)
+        self.include_pj_var = tk.BooleanVar(value=False)
+        self.replace_loads_var = tk.BooleanVar(value=True)
+        self.dry_run_var = tk.BooleanVar(value=False)
+
+        self.members = {}
+        self.pisos = []
+        self.joints = []
+        self.xlsx_sheet = ""
+
+        self._ui()
+
+    def _ui(self):
+        bottom = ttk.LabelFrame(self, text="AÇÃO")
+        bottom.pack(side="bottom", fill="x", padx=12, pady=(0, 12))
+
+        ttk.Button(
+            bottom,
+            text="IMPORTAR CARGAS NO SAP2000 USANDO JOINTS DO XLSX",
+            command=self.apply_loads,
+        ).pack(fill="x", padx=10, pady=(10, 8), ipady=10)
+
+        row = ttk.Frame(bottom)
+        row.pack(fill="x", padx=10, pady=(0, 10))
+        ttk.Button(row, text="Analisar / prévia sem aplicar", command=self.preview).pack(side="left")
+        ttk.Button(row, text="Testar conexão SAP", command=self.test_sap).pack(side="left", padx=(8, 0))
+        ttk.Button(row, text="Abrir saída", command=self.open_out_dir).pack(side="left", padx=(8, 0))
+        ttk.Button(row, text="Abrir log", command=self.open_log).pack(side="left", padx=(8, 0))
+
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(side="top", fill="both", expand=True)
+
+        f1 = ttk.LabelFrame(outer, text="1) Arquivos")
+        f1.pack(fill="x", pady=(0, 10))
+
+        r1 = ttk.Frame(f1)
+        r1.pack(fill="x", padx=10, pady=(10, 4))
+        ttk.Label(r1, text=".TQS").pack(side="left")
+        ttk.Entry(r1, textvariable=self.tqs_path_var).pack(side="left", fill="x", expand=True, padx=(8, 8))
+        ttk.Button(r1, text="Selecionar .TQS", command=self.select_tqs).pack(side="left")
+
+        r2 = ttk.Frame(f1)
+        r2.pack(fill="x", padx=10, pady=(4, 10))
+        ttk.Label(r2, text="XLSX Joint Coordinates").pack(side="left")
+        ttk.Entry(r2, textvariable=self.xlsx_path_var).pack(side="left", fill="x", expand=True, padx=(8, 8))
+        ttk.Button(r2, text="Selecionar XLSX", command=self.select_xlsx).pack(side="left")
+        ttk.Button(r2, text="Ler XLSX filtrado pelo Z", command=self.load_xlsx_preview).pack(side="left", padx=(8,0))
+
+        f2 = ttk.LabelFrame(outer, text="2) Casos e parâmetros")
+        f2.pack(fill="x", pady=(0, 10))
+        grid = ttk.Frame(f2)
+        grid.pack(fill="x", padx=10, pady=10)
+
+        ttk.Label(grid, text="Piso TQS").grid(row=0, column=0, sticky="w")
+        self.piso_combo = ttk.Combobox(grid, textvariable=self.piso_var, state="readonly", width=14)
+        self.piso_combo.grid(row=0, column=1, sticky="w", padx=(6, 20))
+        ttk.Button(grid, text="Ler pisos do TQS", command=self.load_tqs_preview).grid(row=0, column=2, sticky="w")
+
+        ttk.Label(grid, text="Nível Z dos nós").grid(row=1, column=0, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.z_var, width=10).grid(row=1, column=1, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Escala TQS -> SAP").grid(row=2, column=0, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.scale_var, width=10).grid(row=2, column=1, sticky="w", padx=(6,20), pady=(6,0))
+        ttk.Label(grid, text="0.01 = cm para m").grid(row=2, column=2, sticky="w", pady=(6,0))
+
+        ttk.Label(grid, text="Offset X").grid(row=3, column=0, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.offset_x_var, width=10).grid(row=3, column=1, sticky="w", padx=(6,20), pady=(6,0))
+        ttk.Label(grid, text="Offset Y").grid(row=3, column=2, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.offset_y_var, width=10).grid(row=3, column=3, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Tol. eixo linha").grid(row=4, column=0, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.line_tol_var, width=10).grid(row=4, column=1, sticky="w", padx=(6,20), pady=(6,0))
+        ttk.Label(grid, text="1 mm = 0.001").grid(row=4, column=2, sticky="w", pady=(6,0))
+
+        ttk.Label(grid, text="Tol. extremidade").grid(row=5, column=0, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.end_tol_var, width=10).grid(row=5, column=1, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Tol. Z").grid(row=6, column=0, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.z_tol_var, width=10).grid(row=6, column=1, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Fallback eixo").grid(row=7, column=0, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.fallback_line_tol_var, width=10).grid(row=7, column=1, sticky="w", padx=(6,20), pady=(6,0))
+        ttk.Label(grid, text="só para trechos sem joint; ex. 0.060").grid(row=7, column=2, sticky="w", pady=(6,0))
+
+        ttk.Label(grid, text="Unidade SAP").grid(row=0, column=4, sticky="w", padx=(30,0))
+        ttk.Combobox(grid, textvariable=self.unit_var, values=["Ton_m_C","kN_m_C","kgf_m_C"], state="readonly", width=12).grid(row=0, column=5, sticky="w", padx=(6,20))
+
+        ttk.Label(grid, text="Load Pattern Caso 1").grid(row=1, column=4, sticky="w", padx=(30,0), pady=(6,0))
+        ttk.Entry(grid, textvariable=self.case1_pattern_var, width=18).grid(row=1, column=5, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Load Pattern Caso 2").grid(row=2, column=4, sticky="w", padx=(30,0), pady=(6,0))
+        ttk.Entry(grid, textvariable=self.case2_pattern_var, width=18).grid(row=2, column=5, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Load Pattern Caso 3").grid(row=3, column=4, sticky="w", padx=(30,0), pady=(6,0))
+        ttk.Entry(grid, textvariable=self.case3_pattern_var, width=18).grid(row=3, column=5, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Load Pattern Caso 4").grid(row=4, column=4, sticky="w", padx=(30,0), pady=(6,0))
+        ttk.Entry(grid, textvariable=self.case4_pattern_var, width=18).grid(row=4, column=5, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Combinação").grid(row=5, column=4, sticky="w", padx=(30,0), pady=(6,0))
+        ttk.Entry(grid, textvariable=self.combo_name_var, width=22).grid(row=5, column=5, sticky="w", padx=(6,20), pady=(6,0))
+
+        ttk.Label(grid, text="Pasta saída").grid(row=8, column=0, sticky="w", pady=(6,0))
+        ttk.Entry(grid, textvariable=self.out_dir_var).grid(row=8, column=1, columnspan=4, sticky="we", padx=(6,20), pady=(6,0))
+        ttk.Button(grid, text="Escolher", command=self.select_out_dir).grid(row=8, column=5, sticky="w", pady=(6,0))
+        grid.columnconfigure(4, weight=1)
+
+        checks = ttk.Frame(f2)
+        checks.pack(fill="x", padx=10, pady=(0, 10))
+        ttk.Checkbutton(checks, text="Caso 1", variable=self.case1_var).pack(side="left")
+        ttk.Checkbutton(checks, text="Caso 2", variable=self.case2_var).pack(side="left", padx=(12,0))
+        ttk.Checkbutton(checks, text="Caso 3", variable=self.case3_var).pack(side="left", padx=(12,0))
+        ttk.Checkbutton(checks, text="Caso 4", variable=self.case4_var).pack(side="left", padx=(12,0))
+        ttk.Checkbutton(checks, text="Incluir P/J", variable=self.include_pj_var).pack(side="left", padx=(12,0))
+        ttk.Checkbutton(checks, text="Substituir cargas", variable=self.replace_loads_var).pack(side="left", padx=(12,0))
+        ttk.Checkbutton(checks, text="Dry run", variable=self.dry_run_var).pack(side="left", padx=(12,0))
+        ttk.Checkbutton(checks, text="Usar fallback", variable=self.use_fallback_var).pack(side="left", padx=(12,0))
+        ttk.Checkbutton(checks, text="Criar combinação", variable=self.create_combo_var).pack(side="left", padx=(12,0))
+
+        self.summary = tk.Text(outer, height=12, wrap="none")
+        self.summary.pack(fill="x", pady=(0,10))
+
+        log_frame = ttk.LabelFrame(outer, text="Log")
+        log_frame.pack(fill="both", expand=True)
+        self.log_text = tk.Text(log_frame, height=10, wrap="word")
+        self.log_text.pack(fill="both", expand=True, padx=10, pady=10)
+
+        self.log("v14.6 iniciada. Agora tem fallback para trechos sem joint e CSV final somado por joint.")
+
+    def log(self, msg):
+        self.log_text.insert("end", str(msg) + "\n")
+        self.log_text.see("end")
+        log_file(str(msg))
+        self.update_idletasks()
+
+    def open_log(self):
+        if not LOG_FILE.exists():
+            LOG_FILE.write_text("", encoding="utf-8")
+        os.startfile(str(LOG_FILE))
+
+    def open_out_dir(self):
+        out = Path(self.out_dir_var.get())
+        out.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(out))
+
+    def select_out_dir(self):
+        p = filedialog.askdirectory(title="Selecione pasta de saída")
+        if p:
+            self.out_dir_var.set(p)
+
+    def select_tqs(self):
+        p = filedialog.askopenfilename(title="Selecione .TQS", filetypes=[("TQS","*.tqs *.TQS"),("Todos","*.*")])
+        if p:
+            self.tqs_path_var.set(p)
+            self.load_tqs_preview()
+
+    def select_xlsx(self):
+        p = filedialog.askopenfilename(title="Selecione XLSX Joint Coordinates", filetypes=[("Excel","*.xlsx *.XLSX"),("Todos","*.*")]
+        )
+        if p:
+            self.xlsx_path_var.set(p)
+            self.joints = []
+            self.xlsx_sheet = ""
+            self.log(f"XLSX selecionado: {p}")
+            self.log("Para evitar travamento, ele só será lido quando clicar em 'Ler XLSX filtrado pelo Z' ou na prévia/importação.")
+            self.refresh_brief()
+
+    def selected_cases(self):
+        cases = []
+        if self.case1_var.get(): cases.append(1)
+        if self.case2_var.get(): cases.append(2)
+        if self.case3_var.get(): cases.append(3)
+        if self.case4_var.get(): cases.append(4)
+        return cases
+
+    def pattern_name_for_case(self, case):
+        if case == 1:
+            return self.case1_pattern_var.get().strip() or "Caso 1"
+        if case == 2:
+            return self.case2_pattern_var.get().strip() or "Caso 2"
+        if case == 3:
+            return self.case3_pattern_var.get().strip() or "Caso 3"
+        if case == 4:
+            return self.case4_pattern_var.get().strip() or "Caso 4"
+        prefix = self.prefix_var.get().strip() or "TQS_CASO_"
+        return f"{prefix}{case}"
+
+    def nums(self):
+        try:
+            return {
+                "z": float(self.z_var.get().replace(",", ".")),
+                "scale": float(self.scale_var.get().replace(",", ".")),
+                "offset_x": float(self.offset_x_var.get().replace(",", ".")),
+                "offset_y": float(self.offset_y_var.get().replace(",", ".")),
+                "line_tol": float(self.line_tol_var.get().replace(",", ".")),
+                "end_tol": float(self.end_tol_var.get().replace(",", ".")),
+                "z_tol": float(self.z_tol_var.get().replace(",", ".")),
+                "fallback_line_tol": float(self.fallback_line_tol_var.get().replace(",", ".")),
+            }
+        except Exception as exc:
+            raise ValueError("Confira os valores numéricos.") from exc
+
+    def selected_piso(self):
+        import re
+        m = re.search(r"\d+", self.piso_var.get())
+        if not m:
+            raise ValueError("Selecione o Piso TQS.")
+        return int(m.group(0))
+
+    def load_tqs_preview(self):
+        path = self.tqs_path_var.get().strip().strip('"')
+        if not path:
+            return
+        try:
+            self.members, self.pisos = available_pisos_from_tqs(path)
+            vals = [f"Piso {p}" for p in self.pisos]
+            self.piso_combo.configure(values=vals)
+            if vals and not self.piso_var.get():
+                self.piso_var.set(vals[0])
+            self.log(f".TQS lido: {path}")
+            self.log("Pisos: " + ", ".join(str(p) for p in self.pisos))
+            self.refresh_brief()
+        except Exception as exc:
+            self.log("ERRO TQS:\n" + traceback.format_exc())
+            messagebox.showerror("Erro TQS", str(exc))
+
+    def load_xlsx_preview(self):
+        path = self.xlsx_path_var.get().strip().strip('"')
+        if not path:
+            return
+        try:
+            n = self.nums()
+            self.xlsx_sheet, self.joints = parse_xlsx_joint_coordinates(path, z_filter=n["z"], z_tol=n["z_tol"])
+            self.log(f"XLSX lido: {path}")
+            self.log(f"Aba usada: {self.xlsx_sheet}")
+            self.log(f"Joints lidos: {len(self.joints)}")
+            if self.joints:
+                zs = sorted(set(round(j.z, 4) for j in self.joints))
+                xs = [j.x for j in self.joints]
+                ys = [j.y for j in self.joints]
+                self.log(f"Z encontrados: {zs[:20]}")
+                self.log(f"X {min(xs):.4f} a {max(xs):.4f} | Y {min(ys):.4f} a {max(ys):.4f}")
+                if len(zs) == 1:
+                    self.z_var.set(str(zs[0]))
+            self.refresh_brief()
+        except Exception as exc:
+            self.log("ERRO XLSX:\n" + traceback.format_exc())
+            messagebox.showerror("Erro XLSX", str(exc))
+
+    def refresh_brief(self):
+        self.summary.delete("1.0", "end")
+        self.summary.insert("end", "Prévia\n\n")
+        if self.members:
+            self.summary.insert("end", "TQS:\n")
+            for k, v in self.members.items():
+                self.summary.insert("end", f"  {k}: {v}\n")
+            self.summary.insert("end", "Pisos: " + ", ".join(str(p) for p in self.pisos) + "\n\n")
+        if self.joints:
+            zs = sorted(set(round(j.z, 4) for j in self.joints))
+            self.summary.insert("end", f"XLSX joints: {len(self.joints)}\n")
+            self.summary.insert("end", f"Aba: {self.xlsx_sheet}\n")
+            self.summary.insert("end", f"Z encontrados: {zs[:20]}\n")
+
+    def build_data(self):
+        tqs = self.tqs_path_var.get().strip().strip('"')
+        xlsx = self.xlsx_path_var.get().strip().strip('"')
+        if not tqs:
+            raise ValueError("Selecione o arquivo .TQS.")
+        if not xlsx:
+            raise ValueError("Selecione o XLSX Joint Coordinates.")
+        cases = self.selected_cases()
+        if not cases:
+            raise ValueError("Marque pelo menos um caso.")
+
+        n = self.nums()
+        piso = self.selected_piso()
+        xlsx_sheet, joints = parse_xlsx_joint_coordinates(xlsx, z_filter=n["z"], z_tol=n["z_tol"])
+        if not joints:
+            raise RuntimeError("Nenhum Joint encontrado no XLSX para o Z informado. Confira Z e Tol. Z.")
+        members, loads, warnings = build_linear_loads(
+            tqs,
+            piso=piso,
+            selected_cases=cases,
+            scale=n["scale"],
+            offset_x=n["offset_x"],
+            offset_y=n["offset_y"],
+            include_pj=self.include_pj_var.get(),
+        )
+
+        matches = []
+        skipped = []
+        for load in loads:
+            mm = match_joints_to_load(
+                load,
+                joints,
+                z_level=n["z"],
+                z_tol=n["z_tol"],
+                line_tol=n["line_tol"],
+                end_tol=n["end_tol"],
+                mode="normal",
+            )
+
+            # Fallback controlado: só roda se o trecho não encontrou nenhum joint no modo normal.
+            # Serve para pequenos desalinhamentos locais entre eixo TQS e joints da malha SAP.
+            if not mm and self.use_fallback_var.get():
+                mm = match_joints_to_load(
+                    load,
+                    joints,
+                    z_level=n["z"],
+                    z_tol=n["z_tol"],
+                    line_tol=n["fallback_line_tol"],
+                    end_tol=n["end_tol"],
+                    mode="fallback",
+                )
+
+            if not mm:
+                skipped.append(load)
+            else:
+                matches.extend(mm)
+
+        return n, members, xlsx_sheet, joints, loads, matches, skipped, warnings
+
+    def write_and_show(self, data, applied=0, failed=0, dry_run=True):
+        n, members, xlsx_sheet, joints, loads, matches, skipped, warnings = data
+        files = write_reports(
+            self.out_dir_var.get(),
+            members,
+            xlsx_sheet,
+            joints,
+            loads,
+            matches,
+            skipped,
+            warnings,
+            applied=applied,
+            failed=failed,
+            dry_run=dry_run,
+        )
+        self.summary.delete("1.0", "end")
+        self.summary.insert("end", files["summary"].read_text(encoding="utf-8"))
+        return files
+
+    def preview(self):
+        try:
+            data = self.build_data()
+            files = self.write_and_show(data, dry_run=True)
+            self.log(f"Prévia gerada: {files['summary']}")
+            messagebox.showinfo("Prévia", f"Relatório gerado:\n{files['summary']}")
+        except Exception as exc:
+            self.log("ERRO prévia:\n" + traceback.format_exc())
+            messagebox.showerror("Erro", str(exc))
+
+    def test_sap(self):
+        try:
+            sap = SAP2000(self.log)
+            sap.connect()
+            sap.set_units(self.unit_var.get())
+            messagebox.showinfo("SAP", "Conexão OK.")
+        except Exception as exc:
+            self.log("ERRO SAP:\n" + traceback.format_exc())
+            messagebox.showerror("Erro SAP", str(exc))
+
+    def apply_loads(self):
+        try:
+            data = self.build_data()
+            n, members, xlsx_sheet, joints, loads, matches, skipped, warnings = data
+
+            if not matches:
+                self.write_and_show(data, dry_run=True)
+                messagebox.showwarning("Sem match", "Nenhuma linha de carga casou com joints do XLSX. Confira Z/tolerância.")
+                return
+
+            self.log("Casos selecionados: " + ", ".join(str(c) for c in self.selected_cases()))
+            self.log("Load Patterns: " + " | ".join(f"Caso {c} -> {self.pattern_name_for_case(c)}" for c in self.selected_cases()))
+
+            if not self.dry_run_var.get():
+                confirm = (
+                    "Aplicar cargas no SAP2000 aberto?\n\n"
+                    f"Joints XLSX: {len(joints)}\n"
+                    f"Cargas nodais geradas: {len(matches)}\n"
+                    f"Trechos sem joint: {len(skipped)}\n"
+                    f"Casos: {self.selected_cases()}\n"
+                    f"Fallback: {self.use_fallback_var.get()} | fallback eixo = {n['fallback_line_tol']}\n"
+                    f"Criar combinação: {self.create_combo_var.get()}\n\n"
+                    "Agora o nome do joint vem direto do XLSX.\n\n"
+                    f"Mapeamento dos Load Patterns:\n"
+                    f"Caso 1 → {self.pattern_name_for_case(1)}\n"
+                    f"Caso 2 → {self.pattern_name_for_case(2)}\n"
+                    f"Caso 3 → {self.pattern_name_for_case(3)}\n"
+                    f"Caso 4 → {self.pattern_name_for_case(4)}"
+                )
+                if not messagebox.askokcancel("Confirmar", confirm):
+                    return
+
+            # Soma por caso e joint.
+            summed_by_joint = {}
+            for m in matches:
+                key = (m.load.case, m.joint.name)
+                summed_by_joint[key] = summed_by_joint.get(key, 0.0) + m.f3_sap
+
+            applied = 0
+            failed = 0
+            applied_by_case = {1: 0, 2: 0, 3: 0, 4: 0}
+
+            if not self.dry_run_var.get():
+                sap = SAP2000(self.log)
+                sap.connect()
+                sap.set_units(self.unit_var.get())
+
+                patterns = {c: self.pattern_name_for_case(c) for c in self.selected_cases()}
+                lc_names = []
+
+                for c, pattern in patterns.items():
+                    # Usa exatamente o nome existente no SAP, por exemplo: Caso 1, Caso 2, Caso 3, Caso 4.
+                    # Se já existir, o SAP retorna aviso/retorno diferente de zero, mas o padrão continua válido.
+                    sap.add_pattern(pattern)
+                    lc = "LC_" + pattern
+                    sap.add_static_case_for_pattern(lc, pattern)
+                    lc_names.append(lc)
+
+                for (case, joint_name), f3 in sorted(summed_by_joint.items()):
+                    ok = sap.set_point_load_f3(
+                        joint_name,
+                        patterns[case],
+                        f3,
+                        replace=self.replace_loads_var.get(),
+                    )
+                    if ok:
+                        applied += 1
+                        applied_by_case[case] = applied_by_case.get(case, 0) + 1
+                    else:
+                        failed += 1
+                        self.log(f"Falhou carga: caso {case}, joint {joint_name}, F3={f3}")
+
+                if self.create_combo_var.get():
+                    sap.add_combo_linear(self.combo_name_var.get().strip() or "TQS_PK_TOTAL", lc_names)
+                else:
+                    self.log("Criação de combinação desativada.")
+            else:
+                applied = len(summed_by_joint)
+                for (case, joint_name), f3 in summed_by_joint.items():
+                    applied_by_case[case] = applied_by_case.get(case, 0) + 1
+                self.log("Dry run ligado: nada aplicado no SAP.")
+
+            files = self.write_and_show(data, applied=applied, failed=failed, dry_run=self.dry_run_var.get())
+            self.log(f"Finalizado. Aplicadas/simuladas: {applied} | falhas: {failed}")
+            self.log("Aplicadas por caso: " + " | ".join(f"Caso {c}: {applied_by_case.get(c,0)}" for c in sorted(applied_by_case)))
+            messagebox.showinfo(
+                "Finalizado",
+                f"Aplicadas/simuladas: {applied}\n"
+                f"Caso 1: {applied_by_case.get(1,0)}\n"
+                f"Caso 2: {applied_by_case.get(2,0)}\n"
+                f"Caso 3: {applied_by_case.get(3,0)}\n"
+                f"Caso 4: {applied_by_case.get(4,0)}\n"
+                f"Falhas: {failed}\n\nResumo:\n{files['summary']}"
+            )
+
+        except Exception as exc:
+            self.log("ERRO aplicar:\n" + traceback.format_exc())
+            messagebox.showerror("Erro", str(exc))
+
+
+def main():
+    try:
+        app = App()
+        app.mainloop()
+    except Exception:
+        err = traceback.format_exc()
+        try:
+            (APP_DIR / "erro_fatal.txt").write_text(err, encoding="utf-8")
+        except Exception:
+            pass
+        print(err)
+        raise
+
+
+if __name__ == "__main__":
+    main()

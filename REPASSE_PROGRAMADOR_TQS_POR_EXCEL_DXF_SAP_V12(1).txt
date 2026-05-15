@@ -1,0 +1,4396 @@
+REPASSE TECNICO PARA PROGRAMADOR
+PROJETO: Conversor TQS/POR -> Excel -> DXF -> SAP2000
+VERSAO BASE: V12_ORIENTACAO_POR
+DATA DO REPASSE: 15/05/2026
+
+======================================================================
+1. CONTEXTO DO PROJETO
+======================================================================
+
+Este projeto nasceu como uma ferramenta simples para extrair elementos estruturais
+básicos de arquivos gerados/exportados pelo TQS e transformá-los em informações
+utilizáveis em Excel, DXF e SAP2000.
+
+O fluxo validado atualmente é:
+
+    Arquivo .POR do TQS
+        -> Planilha Excel com nós, pilares, vigas, seções e avisos
+        -> DXF para conferência/correção visual no CAD
+        -> Opcional: DXF corrigido retorna para Excel corrigido
+        -> SAP2000 via OAPI/COM, com opção de modelo novo ou inserção incremental
+           em modelo já aberto, sem apagar o que existe.
+
+A versão atual NÃO usa integração direta TQS -> SAP2000. O Excel é a camada-ponte
+audítavel. Isso foi uma decisão consciente, porque facilita inspeção, correção,
+backup, validação e debug.
+
+======================================================================
+2. ESTADO ATUAL VALIDADO PELO USUARIO
+======================================================================
+
+Já foi validado na prática pelo usuário:
+
+1) O arquivo .POR é o melhor arquivo de entrada encontrado até agora.
+2) O programa consegue gerar a planilha Excel corretamente.
+3) O programa consegue gerar DXF compatível com CAD.
+4) Os pilares no DXF são representados como linha central 3D.
+5) Existe fluxo de correção via DXF:
+   Excel -> DXF para corrigir -> DXF corrigido -> Excel corrigido.
+6) A importação para SAP2000 funcionou com comtypes/OAPI.
+7) A importação incremental no SAP2000 aberto funciona sem apagar o modelo existente.
+8) As vigas foram corrigidas para entrar com topo no nível do pavimento, usando
+   insertion point/cardinal point top center.
+9) O programa já tenta aplicar rotação/orientação local dos pilares a partir do
+   arquivo original .POR.
+
+======================================================================
+3. OBJETIVO DO PROGRAMA
+======================================================================
+
+Automatizar a criação de modelo analítico simplificado a partir de dados do TQS,
+com foco em:
+
+- nós estruturais;
+- pilares;
+- vigas;
+- seções retangulares;
+- coordenadas 3D;
+- orientação dos pilares;
+- DXF de conferência;
+- correção geométrica via CAD;
+- importação para SAP2000.
+
+O objetivo NÃO é substituir conferência de engenharia. A ferramenta reduz retrabalho
+manual e diminui erro de digitação/modelagem, mas o engenheiro deve conferir:
+
+- eixos locais;
+- offsets;
+- apoios;
+- releases;
+- cargas;
+- ligações;
+- rigidez real;
+- orientação de seções;
+- unidades;
+- coerência estrutural.
+
+======================================================================
+4. FLUXOS DE USO DISPONIVEIS
+======================================================================
+
+4.1. Gerar Excel a partir do .POR
+
+    02_ARRASTE_POR_AQUI_GERA_EXCEL.bat
+
+Entrada:
+    FOR0001.POR
+
+Saída:
+    FOR0001_estrutura.xlsx
+
+Abas principais:
+    CONFIG
+    NOS
+    PILARES
+    VIGAS
+    SECOES
+    ARQUIVOS/AVISOS, conforme versão
+
+4.2. Gerar DXF direto da planilha
+
+    03_ARRASTE_EXCEL_AQUI_GERA_DXF.bat
+
+Entrada:
+    FOR0001_estrutura.xlsx
+
+Saída:
+    FOR0001_estrutura.dxf
+
+4.3. Gerar DXF para correção no CAD
+
+    03B_ARRASTE_EXCEL_AQUI_GERA_DXF_PARA_CORRIGIR_NO_CAD.bat
+
+Este DXF deve preservar layers e entidades LINE. O usuário pode mover, esticar,
+apagar ou criar linhas, desde que mantenha layers com padrão:
+
+    VIGA_15X70
+    VIGA_20X70
+    PILAR_25X60
+    PILAR_15X164
+
+4.4. Converter DXF corrigido de volta para Excel
+
+    09_ARRASTE_DXF_CORRIGIDO_AQUI_GERA_EXCEL_CORRIGIDO.bat
+
+Entrada:
+    DXF corrigido no CAD.
+
+Saída:
+    Excel corrigido para importação no SAP2000.
+
+4.5. Simular importação SAP2000 sem abrir SAP
+
+    05_ARRASTE_EXCEL_AQUI_SIMULA_IMPORTACAO_SAP.bat
+
+Gera preview txt com:
+    - seções detectadas;
+    - quantidade de vigas/pilares;
+    - primeiros elementos;
+    - avisos.
+
+4.6. Criar modelo novo no SAP2000
+
+    06_ARRASTE_EXCEL_AQUI_IMPORTA_SAP2000.bat
+
+Este modo pode criar/inicializar modelo novo. Usar com cuidado.
+
+4.7. Importar no SAP2000 já aberto
+
+    07_ARRASTE_EXCEL_AQUI_IMPORTA_NO_SAP_ABERTO.bat
+
+Conecta em instância já aberta do SAP2000.
+
+4.8. Inserir incrementalmente no SAP aberto sem apagar nada
+
+    10_ARRASTE_EXCEL_AQUI_INSERE_NO_SAP_ABERTO_SEM_APAGAR.bat
+
+Este é o modo recomendado pelo usuário no estágio atual.
+Ele:
+    - não apaga modelo existente;
+    - não chama InitializeNewModel/NewBlank;
+    - reaproveita nós existentes por tolerância;
+    - reaproveita/cria seções;
+    - evita duplicar barras coincidentes;
+    - atualiza barras existentes quando ativado;
+    - mantém vigas pelo topo;
+    - tenta aplicar orientação dos pilares;
+    - cria/grava grupo de importação.
+
+======================================================================
+5. DEPENDENCIAS
+======================================================================
+
+Python recomendado:
+    Python 64 bits, de preferência 3.10+ ou 3.11+
+
+Bibliotecas:
+    openpyxl
+    pywin32
+    comtypes
+
+Importante:
+    Se SAP2000 for 64 bits, Python também deve ser 64 bits para evitar erro COM.
+
+======================================================================
+6. ESTRUTURA DO PACOTE
+======================================================================
+
+Arquivos .BAT ficam na raiz para uso por arrastar-e-soltar.
+Scripts Python ficam na pasta scripts.
+Logs são gravados na pasta logs.
+
+Estrutura:
+
+    por_excel_dxf_sap_tool_v12_ORIENTACAO_POR/
+        00_TESTAR_PYTHON_E_DEPENDENCIAS.bat
+        01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat
+        02_ARRASTE_POR_AQUI_GERA_EXCEL.bat
+        03_ARRASTE_EXCEL_AQUI_GERA_DXF.bat
+        03B_ARRASTE_EXCEL_AQUI_GERA_DXF_PARA_CORRIGIR_NO_CAD.bat
+        04_ARRASTE_EXCEL_AQUI_GERA_DXF_SEM_TEXTO.bat
+        05_ARRASTE_EXCEL_AQUI_SIMULA_IMPORTACAO_SAP.bat
+        06_ARRASTE_EXCEL_AQUI_IMPORTA_SAP2000.bat
+        07_ARRASTE_EXCEL_AQUI_IMPORTA_NO_SAP_ABERTO.bat
+        08_DIAGNOSTICO_SAP2000.bat
+        09_ARRASTE_DXF_CORRIGIDO_AQUI_GERA_EXCEL_CORRIGIDO.bat
+        10_ARRASTE_EXCEL_AQUI_INSERE_NO_SAP_ABERTO_SEM_APAGAR.bat
+        requirements.txt
+        README.txt
+        logs/
+        scripts/
+            diagnostico.py
+            diagnostico_sap2000.py
+            por_parser.py
+            por_para_excel.py
+            excel_para_dxf.py
+            dxf_corrigido_para_excel.py
+            excel_para_sap2000.py
+
+======================================================================
+7. REGRAS IMPORTANTES DO SAP2000
+======================================================================
+
+7.1. Vigas pelo topo
+
+No SAP2000, por padrão o frame fica no centroide da seção. Para edifício, o usuário
+quer que a cota do pavimento represente o topo da viga, e a viga desça.
+
+Solução implementada:
+    Aplicar insertion point/cardinal point para vigas, usando top center.
+
+Ponto a validar/aperfeiçoar:
+    Conferir se todas as versões do SAP2000 aceitam exatamente o mesmo método OAPI
+    e cardinal point. Se não aceitar, manter fallback com warning no log.
+
+7.2. Pilares com orientação vinda do .POR
+
+O arquivo .POR possui informação/vetor que permite estimar a orientação em planta.
+A planilha passou a incluir campos como:
+
+    angulo_por_graus
+    ajuste_sap_graus
+    angulo_sap_graus
+    angulo_graus
+
+O importador usa angulo_graus para aplicar rotação local do pilar no SAP2000.
+
+Ponto ainda passível de calibração:
+    A convenção do ângulo do TQS/.POR pode não ser idêntica à convenção dos eixos
+    locais 2/3 do SAP2000. Em alguns casos, pode ser necessário somar/subtrair
+    90 graus ou inverter sinal. Por isso a planilha mantém colunas editáveis.
+
+7.3. Importação incremental sem apagar modelo
+
+O modo incremental deve evitar:
+    - InitializeNewModel;
+    - NewBlank;
+    - Delete geral;
+    - reset de unidades/modelo.
+
+Ele deve somente:
+    - conectar no SapModel já aberto;
+    - ler elementos existentes;
+    - criar o que falta;
+    - atualizar o que já foi importado, se configurado.
+
+======================================================================
+8. PONTOS PARA O PROGRAMADOR APERFEICOAR
+======================================================================
+
+Prioridade alta:
+
+1) Robustecer a leitura do .POR para outros projetos reais.
+2) Melhorar identificação de nomes originais de vigas/pilares, se existirem no .POR.
+3) Validar 100% a orientação dos pilares contra modelos TQS/SAP reais.
+4) Melhorar detecção/reaproveitamento de nós existentes no SAP.
+5) Implementar relatório comparativo:
+       Excel x SAP importado
+       elementos criados / pulados / atualizados / falhos.
+6) Permitir configuração externa YAML/JSON para:
+       tolerância de nós;
+       material padrão;
+       fc/fck;
+       unidade;
+       insertion point das vigas;
+       prefixo/grupo de importação;
+       modo de atualização.
+7) Adicionar testes unitários para parser .POR, geração Excel e leitura DXF.
+
+Prioridade média:
+
+1) Interface gráfica simples em Windows.
+2) Tela para arrastar arquivos e escolher opções.
+3) Preview gráfico simples em planta antes de gerar SAP.
+4) Suporte a múltiplos pavimentos com nomes reais.
+5) Controle de duplicidade por hash geométrico.
+6) Rotação de vigas, seções especiais e offsets.
+
+Futuro:
+
+1) Cargas de alvenaria/parede.
+2) Apoios e restrições.
+3) Diafragmas/stories.
+4) Releases.
+5) Grupos por pavimento/tipo.
+6) Exportação de relatório PDF.
+
+======================================================================
+9. CODIGO-FONTE COMPLETO DA V12
+======================================================================
+
+Abaixo está o conteúdo dos arquivos principais da versão V12. O programador deve
+usar o ZIP junto com este TXT para continuar o desenvolvimento.
+
+
+
+================================================================================
+ARQUIVO: README.txt
+================================================================================
+
+FERRAMENTA POR -> EXCEL -> DXF -> DXF CORRIGIDO -> EXCEL -> SAP2000
+Versao V12 - com correcao CAD, importacao incremental, orientacao real de pilares do .POR e vigas pelo topo
+
+FLUXO PRINCIPAL
+===============
+1) Arraste o arquivo .POR em:
+   02_ARRASTE_POR_AQUI_GERA_EXCEL.bat
+
+2) Confira a planilha gerada.
+
+3) Gere o DXF para conferencia/correcao:
+   03B_ARRASTE_EXCEL_AQUI_GERA_DXF_PARA_CORRIGIR_NO_CAD.bat
+   ou use o 03 original.
+
+4) Abra o DXF no AutoCAD/BricsCAD/ZWCAD e corrija as linhas.
+
+5) Salve o DXF corrigido.
+
+6) Arraste o DXF corrigido em:
+   09_ARRASTE_DXF_CORRIGIDO_AQUI_GERA_EXCEL_CORRIGIDO.bat
+
+7) Simule a importacao SAP2000:
+   05_ARRASTE_EXCEL_AQUI_SIMULA_IMPORTACAO_SAP.bat
+
+8) Importe no SAP2000:
+   06_ARRASTE_EXCEL_AQUI_IMPORTA_SAP2000.bat
+   ou, se o SAP ja estiver aberto:
+   07_ARRASTE_EXCEL_AQUI_IMPORTA_NO_SAP_ABERTO.bat
+
+REGRAS PARA CORRIGIR O DXF
+==========================
+- Vigas devem ficar em layers no formato:
+  VIGA_15X70
+  VIGA_20X70
+  VIGA_25X70
+
+- Pilares devem ficar em layers no formato:
+  PILAR_25X60
+  PILAR_15X164
+
+- As dimensoes do layer estao em centimetros.
+  Exemplo: VIGA_15X70 = 15 cm x 70 cm.
+
+- Corrija usando entidades LINE.
+  Se desenhar polilinha, use EXPLODE antes de salvar.
+  A V8 tambem tenta ler LWPOLYLINE simples, mas LINE e o caminho mais seguro.
+
+- Se criar uma viga nova, desenhe uma LINE no layer correto.
+
+- Se apagar uma viga, apague a LINE correspondente.
+
+- Se mover uma viga, mova/estique a LINE correspondente.
+
+- Se trocar a secao de uma viga ou pilar, troque o layer da linha.
+
+- Pilares devem ser linhas 3D verticais, com o mesmo X/Y e Z inicial/final.
+  Em vista de planta, o pilar vertical pode aparecer como ponto.
+
+- Quando o DXF corrigido volta para Excel, o programa tenta quebrar pilares nos niveis de vigas quando uma ponta de viga coincide com o eixo do pilar. Isso ajuda a manter conectividade no SAP2000.
+
+LIMITACOES DA ETAPA DXF CORRIGIDO
+=================================
+- O DXF corrigido nao preserva necessariamente os IDs originais V0001/P0001.
+  Ao voltar para Excel, os IDs sao renumerados automaticamente.
+
+- A geometria e as secoes sao preservadas com base nas linhas e layers.
+
+- Textos do DXF sao ignorados.
+
+- Layers sem padrao VIGA_BXH ou PILAR_BXH sao ignorados.
+
+- Releases, offsets, cargas, apoios e orientacao fina de eixo local ainda precisam de conferencia no SAP2000.
+
+DEPENDENCIAS
+============
+Rode primeiro:
+01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat
+
+DIAGNOSTICO SAP2000
+===================
+Se a importacao para SAP2000 falhar, rode:
+08_DIAGNOSTICO_SAP2000.bat
+
+e envie os logs:
+logs/diagnostico_sap2000.log
+logs/importa_sap2000.log
+logs/dxf_corrigido_para_excel.log
+
+============================================================
+V9 - IMPORTACAO INCREMENTAL NO SAP2000 JA ABERTO
+============================================================
+
+Arquivo novo:
+10_ARRASTE_EXCEL_AQUI_INSERE_NO_SAP_ABERTO_SEM_APAGAR.bat
+
+Esse modo foi criado para o caso em que o modelo do SAP2000 ja existe e voce quer
+inserir vigas/pilares de uma planilha sem apagar o que ja esta no arquivo.
+
+O que ele faz:
+- conecta ao SAP2000 ja aberto;
+- NAO chama InitializeNewModel;
+- NAO chama File.NewBlank;
+- tenta usar secoes existentes, se ja existirem;
+- cria secoes que estiverem faltando;
+- tenta reaproveitar nos existentes por coordenada;
+- usa tolerancia padrao de 0.005 m para comparar nos;
+- tenta pular barras coincidentes para evitar duplicidade;
+- cria/usa um grupo no SAP com nome IMP_NOME_DA_PLANILHA;
+- grava um relatorio TXT ao lado da planilha.
+
+Fluxo recomendado:
+1) Abra o modelo desejado no SAP2000.
+2) Salve uma copia de seguranca do modelo.
+3) Arraste a planilha corrigida no BAT 10.
+4) No SAP, confira o grupo IMP_NOME_DA_PLANILHA.
+5) Confira secoes, eixos locais, apoios, offsets e conectividade antes de analisar.
+
+Observacoes importantes:
+- O programa nao apaga nada do modelo existente.
+- Se voce rodar duas vezes, ele tenta pular barras coincidentes, mas isso depende da leitura dos frames existentes via OAPI.
+- Se a OAPI nao permitir ler os pontos/barras existentes, o programa avisa no log e a protecao contra duplicidade fica limitada.
+- A orientacao local das secoes ainda precisa ser conferida no SAP2000.
+
+============================================================
+V10 - ORIENTACAO DOS PILARES NO SAP2000
+============================================================
+
+A V10 tenta levar tambem a orientacao da secao dos pilares.
+
+O que mudou:
+- O leitor .POR agora captura o ponto/vetor de orientacao local da linha BARRAS.
+- A planilha gerada pelo .POR passa a ter, na aba PILARES:
+  orient_ref_x_m
+  orient_ref_y_m
+  orient_ref_z_m
+  orient_dx_m
+  orient_dy_m
+  angulo_extraido_por_graus
+  angulo_graus
+- O importador SAP2000 le a coluna angulo_graus e tenta aplicar FrameObj.SetLocalAxes.
+
+Uso:
+1) Gere novamente a planilha a partir do .POR usando o BAT 02.
+2) Simule com o BAT 05 e veja se os pilares aparecem com ang=0, 90, 180, -90 etc.
+3) Importe no SAP2000 usando o BAT 10 para inserir no arquivo aberto sem apagar nada.
+4) Confira visualmente um pilar retangular, por exemplo PILAR_25X60, para validar se o sentido ficou correto.
+
+Observacao importante:
+O .POR fornece um vetor de orientacao, mas o SAP2000 pode interpretar o giro local com sinal/eixo diferente conforme a versao/OAPI. Por isso a coluna angulo_graus fica editavel. Se algum pilar entrar girado 90 graus, ajuste essa coluna na planilha e reimporte.
+
+DXF corrigido:
+A etapa DXF -> Excel nao consegue recuperar automaticamente a orientacao fina da secao do pilar, porque uma linha vertical 3D nao guarda qual face do pilar esta em X ou Y. Nesse caso, preencha manualmente a coluna angulo_graus na aba PILARES antes de importar no SAP2000.
+
+
+============================================================
+V11 - VIGAS PELO TOPO DO NIVEL
+============================================================
+
+Problema corrigido:
+- Antes a linha do frame ficava no centroide da viga.
+- Visualmente/fisicamente a secao ficava metade acima e metade abaixo do nivel informado.
+- Para edificacao, normalmente o nivel de pavimento representa o TOPO da viga, e a altura da viga desce a partir desse nivel.
+
+O que mudou:
+- O importador SAP2000 agora aplica Insertion Point/Cardinal Point nas VIGAS.
+- Padrao adotado: Cardinal Point 8 = TOP CENTER.
+- Assim, a linha do frame da viga fica no nivel da planilha, e a secao fica posicionada para baixo.
+- Pilares continuam como eixo central vertical, com orientacao controlada por angulo_graus quando disponivel.
+
+Comandos novos/parametros:
+- Por padrao, as vigas ja entram pelo topo.
+- Para desativar e voltar ao centroide, rode o script com: --sem-vigas-por-topo
+- Para trocar o cardinal point: --cardinal-vigas 8
+- Para nao transformar rigidez por excentricidade: --sem-stiff-transform-vigas
+
+Observacoes importantes:
+- O ajuste depende do metodo FrameObj.SetInsertionPoint estar disponivel na OAPI da sua versao do SAP2000.
+- Se o metodo nao existir ou falhar, o programa nao para; ele grava aviso no log.
+- Depois da importacao, confira no SAP: Assign > Frame > Insertion Point.
+- Confira tambem se a transformacao de rigidez por cardinal point esta adequada para o seu modelo.
+
+============================================================
+V12 - ORIENTACAO DOS PILARES VINDO DO .POR + ATUALIZACAO DE EXISTENTES
+============================================================
+
+Problema corrigido:
+- A planilha ja conseguia ler um vetor de orientacao do .POR, mas a conversao para o angulo local do SAP2000 precisava de ajuste.
+- Alem disso, no modo incremental, se a barra ja existia no SAP2000, ela era pulada por duplicidade. Isso impedia corrigir a orientacao dos pilares ja importados em rodadas anteriores.
+
+O que mudou:
+- A aba PILARES agora guarda:
+  angulo_por_graus      = direcao original lida do .POR
+  ajuste_sap_graus      = ajuste aplicado para converter para SAP2000, inicialmente -90 graus
+  angulo_sap_graus      = valor calculado para SetLocalAxes
+  angulo_graus          = coluna editavel/final usada pelo importador
+- O BAT 10 agora chama --atualizar-existentes.
+- Se uma barra coincidente ja existir no SAP2000, o programa nao recria a barra, mas atualiza:
+  secao
+  rotacao local do frame
+  insertion point das vigas
+  grupo de importacao
+
+Fluxo recomendado para corrigir modelo ja importado:
+1) Gere novamente a planilha pelo .POR usando o BAT 02.
+2) Rode o BAT 05 para conferir preview. Os pilares devem aparecer com angulos variados.
+3) Abra o modelo existente no SAP2000.
+4) Rode o BAT 10.
+5) O programa deve atualizar os pilares existentes coincidentes, sem duplicar.
+6) Confira no relatorio a linha "Frames existentes atualizados".
+
+Se os pilares ficarem todos 90 graus fora:
+- Abra a planilha, aba PILARES.
+- Ajuste a coluna angulo_graus somando ou subtraindo 90 graus.
+- Rode novamente o BAT 10.
+
+
+================================================================================
+ARQUIVO: requirements.txt
+================================================================================
+
+openpyxl>=3.1.2
+pywin32>=306; platform_system=="Windows"
+comtypes>=1.2.0; platform_system=="Windows"
+
+
+================================================================================
+ARQUIVO: 00_TESTAR_PYTHON_E_DEPENDENCIAS.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+echo Usando: %PY%
+%PY% scripts\diagnostico.py
+if errorlevel 1 (
+    echo.
+    echo ERRO no diagnostico.
+    echo Tente rodar: 01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat
+    pause
+    exit /b 1
+)
+echo.
+echo Diagnostico OK.
+pause
+
+
+================================================================================
+ARQUIVO: 01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+echo Usando: %PY%
+echo.
+echo Atualizando pip e instalando openpyxl...
+%PY% -m pip install --upgrade pip
+%PY% -m pip install -r requirements.txt
+if errorlevel 1 (
+    echo.
+    echo ERRO: nao foi possivel instalar as dependencias.
+    echo Verifique se o Python esta instalado corretamente.
+    pause
+    exit /b 1
+)
+echo.
+echo Dependencias instaladas com sucesso.
+pause
+
+
+================================================================================
+ARQUIVO: 02_ARRASTE_POR_AQUI_GERA_EXCEL.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhum arquivo recebido.
+    echo Arraste o arquivo .POR em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "OUT=%~dpn1_estrutura.xlsx"
+set "LOG=%~dp0logs\gera_excel.log"
+
+echo Arquivo de entrada:
+echo %INPUT%
+echo.
+echo Planilha de saida:
+echo %OUT%
+echo.
+
+%PY% -c "import openpyxl" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo openpyxl nao encontrado. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\por_para_excel.py" "%INPUT%" --out "%OUT%" >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: a planilha nao foi gerada.
+    echo Veja o log acima ou o arquivo: %LOG%
+    pause
+    exit /b %RET%
+)
+
+if exist "%OUT%" (
+    echo OK: planilha gerada:
+    echo %OUT%
+) else (
+    echo ERRO: o script terminou, mas o arquivo de saida nao apareceu.
+)
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 03_ARRASTE_EXCEL_AQUI_GERA_DXF.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhuma planilha recebida.
+    echo Arraste a planilha .xlsx em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "OUT=%~dpn1.dxf"
+set "LOG=%~dp0logs\gera_dxf.log"
+
+echo Planilha de entrada:
+echo %INPUT%
+echo.
+echo DXF de saida:
+echo %OUT%
+echo.
+
+%PY% -c "import openpyxl" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo openpyxl nao encontrado. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\excel_para_dxf.py" "%INPUT%" --out "%OUT%" >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: o DXF nao foi gerado.
+    echo Veja o log acima ou o arquivo: %LOG%
+    pause
+    exit /b %RET%
+)
+
+if exist "%OUT%" (
+    echo OK: DXF gerado:
+    echo %OUT%
+) else (
+    echo ERRO: o script terminou, mas o arquivo de saida nao apareceu.
+)
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 03B_ARRASTE_EXCEL_AQUI_GERA_DXF_PARA_CORRIGIR_NO_CAD.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhuma planilha recebida.
+    echo Arraste a planilha .xlsx em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "OUTDXF=%~dpn1_PARA_CORRIGIR_NO_CAD.dxf"
+set "LOG=%~dp0logs\gera_dxf_para_corrigir.log"
+
+echo Planilha de entrada:
+echo %INPUT%
+echo.
+echo DXF para corrigir no CAD:
+echo %OUTDXF%
+echo.
+
+%PY% -c "import openpyxl" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo Dependencia openpyxl nao encontrada. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\excel_para_dxf.py" "%INPUT%" --out "%OUTDXF%" --sem-texto >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: a geracao do DXF falhou.
+    echo Veja o log acima ou o arquivo: %LOG%
+    pause
+    exit /b %RET%
+)
+
+echo OK: DXF gerado para correcao no CAD.
+echo Depois de corrigir, arraste o DXF no BAT 09.
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 04_ARRASTE_EXCEL_AQUI_GERA_DXF_SEM_TEXTO.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhuma planilha recebida.
+    echo Arraste a planilha .xlsx em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "OUT=%~dpn1_sem_texto.dxf"
+set "LOG=%~dp0logs\gera_dxf_sem_texto.log"
+
+echo Planilha de entrada:
+echo %INPUT%
+echo.
+echo DXF de saida:
+echo %OUT%
+echo.
+
+%PY% -c "import openpyxl" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo openpyxl nao encontrado. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\excel_para_dxf.py" "%INPUT%" --out "%OUT%" --sem-texto >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: o DXF nao foi gerado.
+    echo Veja o log acima ou o arquivo: %LOG%
+    pause
+    exit /b %RET%
+)
+
+if exist "%OUT%" (
+    echo OK: DXF sem texto gerado:
+    echo %OUT%
+) else (
+    echo ERRO: o script terminou, mas o arquivo de saida nao apareceu.
+)
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 05_ARRASTE_EXCEL_AQUI_SIMULA_IMPORTACAO_SAP.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhuma planilha recebida.
+    echo Arraste a planilha .xlsx em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "PREVIEW=%~dpn1_sap_preview.txt"
+set "LOG=%~dp0logs\simula_sap.log"
+
+echo Planilha de entrada:
+echo %INPUT%
+echo.
+echo Preview de saida:
+echo %PREVIEW%
+echo.
+
+%PY% -c "import openpyxl" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo openpyxl nao encontrado. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\excel_para_sap2000.py" "%INPUT%" --dry-run --preview-out "%PREVIEW%" >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: a simulacao nao foi concluida.
+    echo Veja o log acima ou o arquivo: %LOG%
+    pause
+    exit /b %RET%
+)
+
+if exist "%PREVIEW%" (
+    echo OK: preview gerado:
+    echo %PREVIEW%
+) else (
+    echo ERRO: o script terminou, mas o preview nao apareceu.
+)
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 06_ARRASTE_EXCEL_AQUI_IMPORTA_SAP2000.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhuma planilha recebida.
+    echo Arraste a planilha .xlsx em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "OUTSDB=%~dpn1_importado_sap2000.sdb"
+set "LOG=%~dp0logs\importa_sap2000.log"
+
+echo Planilha de entrada:
+echo %INPUT%
+echo.
+echo Arquivo SAP2000 de saida:
+echo %OUTSDB%
+echo.
+echo ATENCAO: este BAT tentara abrir o SAP2000 via OAPI/COM.
+echo Se travar, veja o log no final da tela.
+echo.
+
+%PY% -c "import openpyxl, comtypes, win32com.client" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo Dependencias openpyxl/comtypes/pywin32 nao encontradas. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\excel_para_sap2000.py" "%INPUT%" --out-sdb "%OUTSDB%" --units ton_m_c >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: a importacao para o SAP2000 falhou.
+    echo Veja o log acima ou o arquivo: %LOG%
+    pause
+    exit /b %RET%
+)
+
+echo OK: comando de importacao finalizado.
+echo Confira o SAP2000 aberto e o arquivo:
+echo %OUTSDB%
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 07_ARRASTE_EXCEL_AQUI_IMPORTA_NO_SAP_ABERTO.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhuma planilha recebida.
+    echo Arraste a planilha .xlsx em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "OUTSDB=%~dpn1_importado_sap2000.sdb"
+set "LOG=%~dp0logs\importa_sap2000_aberto.log"
+
+echo Este modo tenta usar um SAP2000 que JA ESTA ABERTO.
+echo Planilha: %INPUT%
+echo.
+
+%PY% -c "import openpyxl, comtypes, win32com.client" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo Dependencias openpyxl/comtypes/pywin32 nao encontradas. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\excel_para_sap2000.py" "%INPUT%" --attach --out-sdb "%OUTSDB%" --units ton_m_c >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: a importacao para o SAP2000 aberto falhou.
+    echo Veja o log acima ou o arquivo: %LOG%
+    pause
+    exit /b %RET%
+)
+
+echo OK: comando de importacao finalizado.
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 08_DIAGNOSTICO_SAP2000.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+set "LOG=%~dp0logs\diagnostico_sap2000.log"
+echo Gerando diagnostico SAP2000/OAPI...
+echo Log: %LOG%
+echo.
+
+%PY% "%~dp0scripts\diagnostico_sap2000.py" > "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO no diagnostico SAP2000.
+    pause
+    exit /b %RET%
+)
+
+echo Diagnostico finalizado. Se ainda falhar, me envie o arquivo:
+echo %LOG%
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 09_ARRASTE_DXF_CORRIGIDO_AQUI_GERA_EXCEL_CORRIGIDO.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhum DXF recebido.
+    echo Arraste o DXF corrigido em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "OUTXLSX=%~dpn1_CORRIGIDO_estrutura.xlsx"
+set "LOG=%~dp0logs\dxf_corrigido_para_excel.log"
+
+echo DXF corrigido de entrada:
+echo %INPUT%
+echo.
+echo Excel corrigido de saida:
+echo %OUTXLSX%
+echo.
+echo Regras:
+echo - Vigas em layers VIGA_15X70, VIGA_20X70 etc.
+echo - Pilares em layers PILAR_25X60, PILAR_15X164 etc.
+echo - Use linhas LINE. Se virar polilinha, use EXPLODE no CAD.
+echo.
+
+%PY% -c "import openpyxl" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo Dependencia openpyxl nao encontrada. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\dxf_corrigido_para_excel.py" "%INPUT%" --out "%OUTXLSX%" >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: a conversao do DXF corrigido para Excel falhou.
+    echo Veja o log acima ou o arquivo: %LOG%
+    pause
+    exit /b %RET%
+)
+
+echo OK: Excel corrigido gerado.
+echo Agora arraste essa planilha no BAT 05 para simular, no 06 para modelo novo, ou no BAT 10 para inserir no SAP aberto sem apagar nada.
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: 10_ARRASTE_EXCEL_AQUI_INSERE_NO_SAP_ABERTO_SEM_APAGAR.bat
+================================================================================
+
+@echo off
+chcp 65001 > nul
+cd /d "%~dp0"
+if not exist logs mkdir logs
+
+set "PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul
+    if %ERRORLEVEL%==0 set "PY=python"
+)
+
+if not defined PY (
+    echo ERRO: Python nao foi encontrado.
+    echo Instale Python 3 pelo site python.org e marque a opcao "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if "%~1"=="" (
+    echo ERRO: nenhuma planilha recebida.
+    echo Arraste a planilha .xlsx em cima deste BAT.
+    echo.
+    pause
+    exit /b 1
+)
+
+set "INPUT=%~1"
+set "REPORT=%~dpn1_sap_incremental_report.txt"
+set "LOG=%~dp0logs\importa_incremental_sap_aberto.log"
+set "GRUPO=IMP_%~n1"
+
+cls
+echo ============================================================
+echo IMPORTACAO INCREMENTAL - SAP2000 JA ABERTO
+echo ============================================================
+echo.
+echo ATENCAO:
+echo - Abra o SAP2000 ANTES de rodar este BAT.
+echo - Este modo NAO inicializa modelo novo.
+echo - Este modo NAO apaga barras, nos ou secoes existentes.
+echo - Ele tenta reaproveitar nos existentes por coordenada.
+echo - Ele atualiza barras coincidentes existentes com secao/rotacao, sem recriar.
+echo.
+echo Planilha:
+echo %INPUT%
+echo.
+echo Grupo no SAP:
+echo %GRUPO%
+echo.
+echo Relatorio:
+echo %REPORT%
+echo.
+
+%PY% -c "import openpyxl, comtypes, win32com.client" > "%LOG%" 2>&1
+if errorlevel 1 (
+    echo Dependencias openpyxl/comtypes/pywin32 nao encontradas. Tentando instalar automaticamente...
+    %PY% -m pip install -r requirements.txt >> "%LOG%" 2>&1
+)
+
+%PY% "%~dp0scripts\excel_para_sap2000.py" "%INPUT%" --attach --incremental --no-save --units ton_m_c --grupo "%GRUPO%" --tolerancia-nos 0.005 --report-out "%REPORT%" --atualizar-existentes >> "%LOG%" 2>&1
+set "RET=%ERRORLEVEL%"
+
+echo ===== LOG =====
+type "%LOG%"
+echo ===============
+echo.
+
+if not "%RET%"=="0" (
+    echo ERRO: a importacao incremental falhou.
+    echo Veja o log acima ou o arquivo: %LOG%
+    echo.
+    pause
+    exit /b %RET%
+)
+
+echo OK: importacao incremental finalizada.
+echo Confira no SAP2000 o grupo:
+echo %GRUPO%
+echo.
+echo Relatorio salvo em:
+echo %REPORT%
+echo.
+pause
+
+
+================================================================================
+ARQUIVO: scripts/diagnostico.py
+================================================================================
+
+# -*- coding: utf-8 -*-
+import platform
+import sys
+print("Python executavel:", sys.executable)
+print("Python versao:", sys.version)
+print("Python arquitetura:", platform.architecture()[0])
+try:
+    import openpyxl
+    print("openpyxl OK:", openpyxl.__version__)
+except Exception as exc:
+    print("openpyxl ERRO:", exc)
+    raise
+try:
+    import win32com.client  # type: ignore
+    print("pywin32/win32com OK")
+except Exception as exc:
+    print("pywin32/win32com AVISO:", exc)
+    print("Necessario apenas para importar no SAP2000.")
+try:
+    import comtypes  # type: ignore
+    print("comtypes OK:", getattr(comtypes, "__version__", "sem versao"))
+except Exception as exc:
+    print("comtypes AVISO:", exc)
+    print("Necessario para a importacao SAP2000 V7. Rode 01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat.")
+
+
+================================================================================
+ARQUIVO: scripts/diagnostico_sap2000.py
+================================================================================
+
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import platform
+import sys
+import traceback
+
+HELPER_PROG_IDS = [
+    "SAP2000v1.Helper",
+    "SAP2000v27.Helper",
+    "SAP2000v26.Helper",
+    "SAP2000v25.Helper",
+    "SAP2000v24.Helper",
+    "SAP2000v23.Helper",
+    "SAP2000v22.Helper",
+    "SAP2000v21.Helper",
+]
+SAP_PROG_IDS = [
+    "CSI.SAP2000.API.SapObject",
+    "SAP2000v1.SapObject",
+    "SAP2000.SapObject",
+]
+
+
+def print_header(title: str) -> None:
+    print("\n" + title)
+    print("=" * len(title))
+
+
+def try_import(module_name: str) -> bool:
+    try:
+        __import__(module_name)
+        print(f"OK   import {module_name}")
+        return True
+    except Exception as exc:
+        print(f"ERRO import {module_name}: {exc}")
+        return False
+
+
+def main() -> int:
+    print_header("DIAGNOSTICO SAP2000 OAPI/COM")
+    print(f"Python: {sys.version}")
+    print(f"Executavel: {sys.executable}")
+    print(f"Arquitetura Python: {platform.architecture()[0]}")
+    print(f"Sistema: {platform.platform()}")
+
+    print_header("DEPENDENCIAS PYTHON")
+    has_openpyxl = try_import("openpyxl")
+    has_comtypes = try_import("comtypes")
+    has_pywin32 = try_import("win32com.client")
+
+    if platform.architecture()[0] == "32bit":
+        print("\nAVISO: seu Python e 32-bit. Se o SAP2000 instalado for 64-bit e a OAPI falhar,")
+        print("teste instalar Python 64-bit e reinstalar as dependencias.")
+
+    print_header("TESTE COMTYPES")
+    if has_comtypes:
+        try:
+            import comtypes.client  # type: ignore
+            helper = None
+            for pid in HELPER_PROG_IDS:
+                try:
+                    helper = comtypes.client.CreateObject(pid)
+                    print(f"OK   comtypes CreateObject({pid})")
+                    break
+                except Exception as exc:
+                    print(f"ERRO comtypes CreateObject({pid}): {exc}")
+
+            if helper is not None:
+                try:
+                    import comtypes.gen.SAP2000v1 as SAP2000v1  # type: ignore
+                    helper_qi = helper.QueryInterface(SAP2000v1.cHelper)
+                    print("OK   QueryInterface cHelper")
+                    helper = helper_qi
+                except Exception as exc:
+                    print(f"AVISO QueryInterface cHelper falhou; late-bound pode funcionar: {exc}")
+
+                for pid in SAP_PROG_IDS:
+                    try:
+                        # Nao inicia novo SAP aqui; tenta apenas conectar em instancia aberta.
+                        if hasattr(helper, "GetObject"):
+                            sap = helper.GetObject(pid)
+                        else:
+                            sap = comtypes.client.GetActiveObject(pid)
+                        model = sap.SapModel
+                        print(f"OK   attach comtypes {pid}; SapModel obtido: {bool(model)}")
+                    except Exception as exc:
+                        print(f"INFO attach comtypes {pid} falhou/sem SAP aberto: {exc}")
+        except Exception:
+            traceback.print_exc()
+
+    print_header("TESTE PYWIN32")
+    if has_pywin32:
+        try:
+            import win32com.client  # type: ignore
+            for pid in HELPER_PROG_IDS:
+                try:
+                    helper = win32com.client.Dispatch(pid)
+                    print(f"OK   pywin32 Dispatch({pid})")
+                    break
+                except Exception as exc:
+                    print(f"ERRO pywin32 Dispatch({pid}): {exc}")
+
+            for pid in SAP_PROG_IDS:
+                try:
+                    sap = win32com.client.GetActiveObject(pid)
+                    model = sap.SapModel
+                    print(f"OK   attach pywin32 {pid}; SapModel obtido: {bool(model)}")
+                except Exception as exc:
+                    print(f"INFO attach pywin32 {pid} falhou/sem SAP aberto: {exc}")
+        except Exception:
+            traceback.print_exc()
+
+    print_header("CONCLUSAO")
+    if not has_openpyxl or not (has_comtypes or has_pywin32):
+        print("Faltam dependencias. Rode 01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat")
+    else:
+        print("Dependencias Python estao instaladas. Se a importacao ainda falhar,")
+        print("o problema provavelmente esta no registro COM/OAPI do SAP2000 ou na arquitetura 32/64-bit.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+================================================================================
+ARQUIVO: scripts/por_parser.py
+================================================================================
+
+# -*- coding: utf-8 -*-
+"""
+Leitor defensivo de arquivo .POR textual.
+
+Este modulo nao depende do TQS instalado. Ele apenas interpreta blocos textuais
+que aparecem no .POR testado: NOS, MATERIAIS, SECOES e BARRAS.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+import math
+import re
+
+
+@dataclass
+class Node:
+    id: int
+    x: float
+    y: float
+    z: float
+
+
+@dataclass
+class Material:
+    id: int
+    nome: str
+    raw: str
+
+
+@dataclass
+class Section:
+    id: int
+    largura_m: Optional[float]
+    altura_m: Optional[float]
+    largura_cm: Optional[float]
+    altura_cm: Optional[float]
+    tipo_secao: Optional[int]
+    raw: str
+
+    @property
+    def label(self) -> str:
+        if self.largura_cm is None or self.altura_cm is None:
+            return "SEM_SECAO"
+        return f"{int(round(self.largura_cm))}x{int(round(self.altura_cm))}"
+
+
+@dataclass
+class Bar:
+    id: int
+    no_i: int
+    no_j: int
+    material_id: int
+    material: str
+    secao_id: int
+    classe: str
+    x1: float
+    y1: float
+    z1: float
+    x2: float
+    y2: float
+    z2: float
+    comp_xy_m: float
+    comp_3d_m: float
+    largura_cm: Optional[float]
+    altura_cm: Optional[float]
+    layer: str
+    # Ponto/vetor de orientacao local lido do .POR, quando existir.
+    # Nos arquivos testados, as colunas 10/11/12 da linha de BARRAS funcionam
+    # como um ponto de referencia para a orientacao da barra/secao. Para pilares,
+    # isso permite diferenciar, por exemplo, PILAR_25X60 na direcao X ou Y.
+    orient_ref_x: Optional[float]
+    orient_ref_y: Optional[float]
+    orient_ref_z: Optional[float]
+    orient_dx: Optional[float]
+    orient_dy: Optional[float]
+    orient_angle_deg: Optional[float]
+    raw: str
+
+
+@dataclass
+class PorModel:
+    source_path: str
+    pavimentos_linhas: List[str]
+    nodes: Dict[int, Node]
+    materials: Dict[int, Material]
+    sections: Dict[int, Section]
+    bars: List[Bar]
+    warnings: List[str]
+
+
+def read_text(path: Path) -> str:
+    for enc in ("cp1252", "latin1", "utf-8"):
+        try:
+            return path.read_text(encoding=enc)
+        except UnicodeDecodeError:
+            pass
+    return path.read_text(encoding="latin1", errors="replace")
+
+
+def find_count_header(lines: List[str], name: str) -> Tuple[Optional[int], int]:
+    rgx = re.compile(rf"^\s*{re.escape(name)}\s+(\d+)\b", re.IGNORECASE)
+    for i, line in enumerate(lines):
+        m = rgx.match(line)
+        if m:
+            return i, int(m.group(1))
+    return None, 0
+
+
+def to_float(token: str) -> float:
+    # O POR pode trazer notacao tipo .1000E-02, aceita pelo float.
+    return float(token.replace(",", "."))
+
+
+def normalize_angle_deg(angle: float) -> float:
+    """Normaliza angulo para a faixa -180..180, mantendo leitura humana.
+
+    O .POR arredonda o ponto de referencia para 3 casas em alguns casos. Por isso
+    uma direcao que deveria ser 90 graus pode aparecer como 90.001. A V10 faz
+    snap para os eixos cardeais quando a diferenca e pequena.
+    """
+    while angle <= -180.0:
+        angle += 360.0
+    while angle > 180.0:
+        angle -= 360.0
+    for cardinal in (-180.0, -90.0, 0.0, 90.0, 180.0):
+        if abs(angle - cardinal) <= 1.0:
+            angle = cardinal
+            break
+    # 180 e -180 representam a mesma direcao; manter 180 facilita leitura.
+    if abs(angle + 180.0) < 1e-9:
+        angle = 180.0
+    if abs(angle) < 1e-9:
+        angle = 0.0
+    return round(angle, 6)
+
+
+def parse_orientation_from_bar_tokens(parts: List[str], node_ref: Node) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]:
+    """Extrai ponto/vetor de orientacao local da linha de BARRAS, se existir.
+
+    No .POR testado, depois das colunas basicas da barra aparecem campos extras.
+    As posicoes 10, 11 e 12 (0-based no split) formam um ponto de referencia
+    usado pelo TQS/arquivo para orientar a barra. Para pilares verticais, o vetor
+    do no_i ate esse ponto indica a direcao em planta da secao.
+
+    Retorna: ref_x, ref_y, ref_z, dx, dy, angulo_em_planta_graus.
+    """
+    if len(parts) < 13:
+        return None, None, None, None, None, None
+    try:
+        rx = to_float(parts[10])
+        ry = to_float(parts[11])
+        rz = to_float(parts[12])
+        dx = rx - node_ref.x
+        dy = ry - node_ref.y
+        if math.hypot(dx, dy) < 1e-7:
+            return rx, ry, rz, dx, dy, None
+        angle = normalize_angle_deg(math.degrees(math.atan2(dy, dx)))
+        return rx, ry, rz, dx, dy, angle
+    except Exception:
+        return None, None, None, None, None, None
+
+
+def parse_por(path: str | Path) -> PorModel:
+    path = Path(path)
+    text = read_text(path)
+    lines = text.splitlines()
+    warnings: List[str] = []
+
+    # Pavimentos / espacos: tudo entre ESPAC e NOS, se existir.
+    pavimentos_linhas: List[str] = []
+    espac_idx = None
+    for i, line in enumerate(lines):
+        if line.strip().upper().startswith("ESPAC"):
+            espac_idx = i
+            break
+    if espac_idx is not None:
+        for line in lines[espac_idx + 1 :]:
+            if line.strip().upper().startswith("NOS"):
+                break
+            if line.strip():
+                pavimentos_linhas.append(line.strip())
+
+    # NOS
+    nodes: Dict[int, Node] = {}
+    nos_idx, n_nodes = find_count_header(lines, "NOS")
+    if nos_idx is None:
+        raise ValueError("Bloco NOS nao encontrado no arquivo .POR.")
+    for line in lines[nos_idx + 1 : nos_idx + 1 + n_nodes]:
+        parts = line.split()
+        if len(parts) < 4:
+            warnings.append(f"Linha de NO ignorada: {line}")
+            continue
+        try:
+            nid = int(parts[0])
+            nodes[nid] = Node(nid, to_float(parts[1]), to_float(parts[2]), to_float(parts[3]))
+        except Exception as exc:
+            warnings.append(f"Erro lendo NO: {line} | {exc}")
+
+    # MATERIAIS
+    materials: Dict[int, Material] = {}
+    mat_idx, n_mat = find_count_header(lines, "MATERIAIS")
+    if mat_idx is not None:
+        for line in lines[mat_idx + 1 : mat_idx + 1 + n_mat]:
+            parts = line.split()
+            if len(parts) < 2:
+                warnings.append(f"Linha de MATERIAL ignorada: {line}")
+                continue
+            try:
+                mid = int(parts[0])
+                materials[mid] = Material(mid, parts[1].upper(), line.rstrip())
+            except Exception as exc:
+                warnings.append(f"Erro lendo MATERIAL: {line} | {exc}")
+    else:
+        warnings.append("Bloco MATERIAIS nao encontrado.")
+
+    # SECOES
+    sections: Dict[int, Section] = {}
+    sec_idx, n_sec = find_count_header(lines, "SECOES")
+    if sec_idx is not None:
+        for line in lines[sec_idx + 1 : sec_idx + 1 + n_sec]:
+            parts = line.split()
+            if len(parts) < 7:
+                warnings.append(f"Linha de SECAO ignorada: {line}")
+                continue
+            try:
+                sid = int(parts[0])
+                largura_m = to_float(parts[5]) if len(parts) > 5 else None
+                altura_m = to_float(parts[6]) if len(parts) > 6 else None
+                tipo_secao = int(float(parts[8])) if len(parts) > 8 else None
+                largura_cm = largura_m * 100 if largura_m is not None else None
+                altura_cm = altura_m * 100 if altura_m is not None else None
+                sections[sid] = Section(sid, largura_m, altura_m, largura_cm, altura_cm, tipo_secao, line.rstrip())
+            except Exception as exc:
+                warnings.append(f"Erro lendo SECAO: {line} | {exc}")
+    else:
+        warnings.append("Bloco SECOES nao encontrado.")
+
+    # BARRAS
+    bars: List[Bar] = []
+    bar_idx, n_bar = find_count_header(lines, "BARRAS")
+    if bar_idx is None:
+        raise ValueError("Bloco BARRAS nao encontrado no arquivo .POR.")
+
+    tol_vertical = 1e-6
+    tol_horizontal_z = 0.20  # metros. Ajuda a tolerar pequenas diferencas de z em vigas.
+
+    for line in lines[bar_idx + 1 : bar_idx + 1 + n_bar]:
+        parts = line.split()
+        if len(parts) < 5:
+            warnings.append(f"Linha de BARRA ignorada: {line}")
+            continue
+        try:
+            bid = int(parts[0])
+            n1 = int(parts[1])
+            n2 = int(parts[2])
+            material_id = int(parts[3])
+            secao_id = int(parts[4])
+
+            if n1 not in nodes or n2 not in nodes:
+                warnings.append(f"Barra {bid} ignorada: no inicial/final nao encontrado. Linha: {line}")
+                continue
+
+            a = nodes[n1]
+            b = nodes[n2]
+            dx = b.x - a.x
+            dy = b.y - a.y
+            dz = b.z - a.z
+            comp_xy = math.hypot(dx, dy)
+            comp_3d = math.sqrt(dx * dx + dy * dy + dz * dz)
+
+            material_nome = materials.get(material_id, Material(material_id, "", "")).nome.upper()
+            sec = sections.get(secao_id)
+
+            if "RIGID" in material_nome:
+                classe = "RIGIDO"
+            elif comp_xy <= tol_vertical and abs(dz) > tol_vertical:
+                classe = "PILAR"
+            elif comp_xy > tol_vertical and abs(dz) <= tol_horizontal_z:
+                classe = "VIGA"
+            else:
+                classe = "OUTRO"
+
+            orient_ref_x, orient_ref_y, orient_ref_z, orient_dx, orient_dy, orient_angle_deg = parse_orientation_from_bar_tokens(parts, a)
+
+            label = sec.label if sec else "SEM_SECAO"
+            if classe == "PILAR":
+                layer = f"PILAR_{label}"
+            elif classe == "VIGA":
+                layer = f"VIGA_{label}"
+            elif classe == "RIGIDO":
+                layer = f"RIGIDO_{label}"
+            else:
+                layer = f"OUTRO_{label}"
+
+            bars.append(
+                Bar(
+                    id=bid,
+                    no_i=n1,
+                    no_j=n2,
+                    material_id=material_id,
+                    material=material_nome,
+                    secao_id=secao_id,
+                    classe=classe,
+                    x1=a.x,
+                    y1=a.y,
+                    z1=a.z,
+                    x2=b.x,
+                    y2=b.y,
+                    z2=b.z,
+                    comp_xy_m=comp_xy,
+                    comp_3d_m=comp_3d,
+                    largura_cm=sec.largura_cm if sec else None,
+                    altura_cm=sec.altura_cm if sec else None,
+                    layer=layer,
+                    orient_ref_x=orient_ref_x,
+                    orient_ref_y=orient_ref_y,
+                    orient_ref_z=orient_ref_z,
+                    orient_dx=orient_dx,
+                    orient_dy=orient_dy,
+                    orient_angle_deg=orient_angle_deg,
+                    raw=line.rstrip(),
+                )
+            )
+        except Exception as exc:
+            warnings.append(f"Erro lendo BARRA: {line} | {exc}")
+
+    if not any(b.classe == "PILAR" for b in bars):
+        warnings.append("Nenhum PILAR foi identificado. Verificar criterio de classificacao.")
+    if not any(b.classe == "VIGA" for b in bars):
+        warnings.append("Nenhuma VIGA foi identificada. Verificar criterio de classificacao.")
+
+    warnings.append("Nomes originais tipo P1/V101 nao aparecem neste .POR; foram criados IDs automaticos.")
+    warnings.append("V12: orientacao dos pilares em planta foi extraida do ponto de referencia da linha BARRAS quando disponivel.")
+
+    return PorModel(str(path), pavimentos_linhas, nodes, materials, sections, bars, warnings)
+
+
+================================================================================
+ARQUIVO: scripts/por_para_excel.py
+================================================================================
+
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+import argparse
+import sys
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+
+from por_parser import parse_por
+
+HEADER_FILL = PatternFill("solid", fgColor="1F4E78")
+HEADER_FONT = Font(color="FFFFFF", bold=True)
+THIN = Side(style="thin", color="D9E2F3")
+
+
+def normalize_sap_angle(angle: float) -> float:
+    """Normaliza angulo para -180..180 com snap em eixos cardeais."""
+    while angle <= -180.0:
+        angle += 360.0
+    while angle > 180.0:
+        angle -= 360.0
+    for cardinal in (-180.0, -90.0, 0.0, 90.0, 180.0):
+        if abs(angle - cardinal) <= 1.0:
+            angle = cardinal
+            break
+    if abs(angle + 180.0) < 1e-9:
+        angle = 180.0
+    if abs(angle) < 1e-9:
+        angle = 0.0
+    return round(angle, 6)
+
+
+def por_angle_to_sap_angle(angle_por: float | None, ajuste_graus: float = -90.0) -> float | None:
+    """Converte a direcao em planta lida do .POR para rotacao local do SAP2000.
+
+    Premissa V12: o ponto de referencia do .POR indica a direcao do lado forte/maior
+    da secao do pilar em planta. No SAP2000, para a secao retangular criada por
+    SetRectangle(t3=altura, t2=largura), a dimensao h fica no eixo local 3.
+    Para pilares verticais, o default usual do SAP deixa o eixo local 3 alinhado
+    aproximadamente ao global Y. Por isso usamos ajuste -90 graus:
+
+        angulo_sap = angulo_por - 90
+
+    Se no seu SAP algum pilar ficar girado 90 graus, basta alterar a coluna
+    angulo_graus na aba PILARES ou mudar a constante abaixo em versao futura.
+    """
+    if angle_por is None:
+        return None
+    return normalize_sap_angle(float(angle_por) + ajuste_graus)
+
+
+def style_sheet(ws):
+    ws.freeze_panes = "A2"
+    for cell in ws[1]:
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+        cell.alignment = Alignment(horizontal="center")
+    for row in ws.iter_rows():
+        for cell in row:
+            cell.border = Border(bottom=THIN)
+            cell.alignment = Alignment(vertical="top")
+    for column_cells in ws.columns:
+        max_len = 0
+        col = column_cells[0].column
+        for cell in column_cells:
+            val = "" if cell.value is None else str(cell.value)
+            max_len = max(max_len, len(val))
+        ws.column_dimensions[get_column_letter(col)].width = min(max(max_len + 2, 10), 45)
+
+
+def append_sheet(wb, title, headers, rows):
+    ws = wb.create_sheet(title)
+    ws.append(headers)
+    for row in rows:
+        ws.append(row)
+    style_sheet(ws)
+    return ws
+
+
+def build_workbook(por_path: Path) -> Workbook:
+    model = parse_por(por_path)
+    wb = Workbook()
+    wb.remove(wb.active)
+
+    classes = Counter(b.classe for b in model.bars)
+    layers = Counter(b.layer for b in model.bars)
+
+    append_sheet(
+        wb,
+        "RESUMO",
+        ["item", "valor"],
+        [
+            ["arquivo_origem", model.source_path],
+            ["nos", len(model.nodes)],
+            ["materiais", len(model.materials)],
+            ["secoes", len(model.sections)],
+            ["barras_total", len(model.bars)],
+            ["pilares", classes.get("PILAR", 0)],
+            ["vigas", classes.get("VIGA", 0)],
+            ["rigidos", classes.get("RIGIDO", 0)],
+            ["outros", classes.get("OUTRO", 0)],
+            ["layers", len(layers)],
+        ],
+    )
+
+    append_sheet(wb, "PAVIMENTOS", ["linha_original"], [[x] for x in model.pavimentos_linhas])
+    append_sheet(wb, "NOS", ["no", "x_m", "y_m", "z_m"], [[n.id, n.x, n.y, n.z] for n in model.nodes.values()])
+    append_sheet(wb, "MATERIAIS", ["material_id", "nome", "raw"], [[m.id, m.nome, m.raw] for m in model.materials.values()])
+    append_sheet(
+        wb,
+        "SECOES",
+        ["secao_id", "largura_m", "altura_m", "largura_cm", "altura_cm", "tipo_secao", "raw"],
+        [[s.id, s.largura_m, s.altura_m, s.largura_cm, s.altura_cm, s.tipo_secao, s.raw] for s in model.sections.values()],
+    )
+
+    append_sheet(
+        wb,
+        "BARRAS",
+        [
+            "barra_id", "classe", "no_i", "no_j", "material_id", "material", "secao_id",
+            "x1_m", "y1_m", "z1_m", "x2_m", "y2_m", "z2_m",
+            "comp_xy_m", "comp_3d_m", "largura_cm", "altura_cm", "layer",
+            "orient_ref_x_m", "orient_ref_y_m", "orient_ref_z_m", "orient_dx_m", "orient_dy_m", "angulo_planta_graus",
+            "raw",
+        ],
+        [
+            [
+                b.id, b.classe, b.no_i, b.no_j, b.material_id, b.material, b.secao_id,
+                b.x1, b.y1, b.z1, b.x2, b.y2, b.z2,
+                b.comp_xy_m, b.comp_3d_m, b.largura_cm, b.altura_cm, b.layer,
+                b.orient_ref_x, b.orient_ref_y, b.orient_ref_z, b.orient_dx, b.orient_dy, b.orient_angle_deg,
+                b.raw,
+            ]
+            for b in model.bars
+        ],
+    )
+
+    pilares = []
+    p_count = 1
+    for b in model.bars:
+        if b.classe != "PILAR":
+            continue
+        z_base = min(b.z1, b.z2)
+        z_topo = max(b.z1, b.z2)
+        x = (b.x1 + b.x2) / 2
+        y = (b.y1 + b.y2) / 2
+        # V12: o .POR traz um ponto de referencia de orientacao; dele vem o angulo_por_graus.
+        # A coluna angulo_graus ja sai convertida para o SetLocalAxes do SAP2000.
+        angulo_por = b.orient_angle_deg
+        angulo_sap = por_angle_to_sap_angle(angulo_por)
+        pilares.append([
+            f"P{p_count:04d}", b.id, b.no_i, b.no_j, x, y,
+            z_base, z_topo, round(z_topo - z_base, 4), b.secao_id,
+            b.largura_cm, b.altura_cm, b.layer,
+            b.orient_ref_x, b.orient_ref_y, b.orient_ref_z, b.orient_dx, b.orient_dy,
+            angulo_por, -90.0 if angulo_por is not None else None, angulo_sap, angulo_sap,
+        ])
+        p_count += 1
+    append_sheet(
+        wb,
+        "PILARES",
+        [
+            "id", "barra_id", "no_i", "no_j", "x_m", "y_m", "z_base_m", "z_topo_m", "altura_m",
+            "secao_id", "largura_cm", "altura_cm", "layer",
+            "orient_ref_x_m", "orient_ref_y_m", "orient_ref_z_m", "orient_dx_m", "orient_dy_m",
+            "angulo_por_graus", "ajuste_sap_graus", "angulo_sap_graus", "angulo_graus",
+        ],
+        pilares,
+    )
+
+    vigas = []
+    v_count = 1
+    for b in model.bars:
+        if b.classe != "VIGA":
+            continue
+        vigas.append([
+            f"V{v_count:04d}", b.id, b.no_i, b.no_j,
+            b.x1, b.y1, b.z1, b.x2, b.y2, b.z2,
+            b.comp_xy_m, b.secao_id, b.largura_cm, b.altura_cm, b.layer,
+            "",
+        ])
+        v_count += 1
+    append_sheet(
+        wb,
+        "VIGAS",
+        ["id", "barra_id", "no_i", "no_j", "x1_m", "y1_m", "z1_m", "x2_m", "y2_m", "z2_m", "comprimento_m", "secao_id", "largura_cm", "altura_cm", "layer", "angulo_graus"],
+        vigas,
+    )
+
+    rigidos = [[b.id, b.no_i, b.no_j, b.x1, b.y1, b.z1, b.x2, b.y2, b.z2, b.comp_3d_m, b.secao_id, b.layer] for b in model.bars if b.classe == "RIGIDO"]
+    append_sheet(wb, "RIGIDOS", ["barra_id", "no_i", "no_j", "x1_m", "y1_m", "z1_m", "x2_m", "y2_m", "z2_m", "comp_3d_m", "secao_id", "layer"], rigidos)
+
+    append_sheet(wb, "LAYERS", ["layer", "quantidade"], [[k, v] for k, v in sorted(layers.items())])
+    avisos = list(model.warnings)
+    avisos.append(
+        "V12: a orientacao dos pilares vem do ponto de referencia lido no .POR. "
+        "A planilha guarda angulo_por_graus e converte para angulo_sap_graus/angulo_graus usando ajuste -90 graus. "
+        "Se algum pilar ficar 90 graus fora no SAP2000, ajuste a coluna angulo_graus e reimporte."
+    )
+    avisos.append(
+        "Para vigas, a coluna angulo_graus fica vazia por seguranca. Preencha somente se quiser forcar rotacao local da viga no SAP2000."
+    )
+    append_sheet(wb, "AVISOS", ["aviso"], [[w] for w in avisos])
+    return wb
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Converte arquivo .POR para planilha Excel.")
+    parser.add_argument("por", help="Caminho do arquivo .POR")
+    parser.add_argument("--out", help="Caminho de saida .xlsx. Se omitido, salva ao lado do .POR")
+    args = parser.parse_args(argv)
+
+    por_path = Path(args.por).expanduser().resolve()
+    if not por_path.exists():
+        raise FileNotFoundError(f"Arquivo nao encontrado: {por_path}")
+    if por_path.suffix.lower() != ".por":
+        print(f"AVISO: a extensao nao e .POR: {por_path.name}")
+
+    out_path = Path(args.out).expanduser().resolve() if args.out else por_path.with_name(por_path.stem + "_estrutura.xlsx")
+    wb = build_workbook(por_path)
+    wb.save(out_path)
+
+    print("Excel gerado com sucesso:")
+    print(out_path)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print("ERRO ao gerar Excel:")
+        print(exc)
+        raise
+
+
+================================================================================
+ARQUIVO: scripts/excel_para_dxf.py
+================================================================================
+
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+"""
+Converte a planilha gerada do .POR para DXF.
+
+Versao 5:
+- DXF em formato R12 / AC1009, compativel.
+- Vigas desenhadas como LINE 3D usando x1,y1,z1 -> x2,y2,z2.
+- Pilares desenhados como LINHA DE EIXO 3D, nao como retangulo.
+- Pilares sao agrupados por centro/secao/layer para formar uma linha continua
+  do menor z_base ao maior z_topo: "de onde nasce ate onde morre".
+- Layers continuam por tipo/secao: PILAR_25X80, VIGA_40X90 etc.
+"""
+
+from pathlib import Path
+import argparse
+import math
+import re
+import unicodedata
+from typing import Iterable, Dict, Any, List, Tuple
+
+from openpyxl import load_workbook
+
+
+TOL_COORD_DEFAULT = 0.001  # metros. 1 mm para agrupar pilares pelo mesmo centro.
+
+
+def ascii_clean(value: object, fallback: str = "SEM_TEXTO") -> str:
+    """Remove acentos/caracteres especiais para evitar DXF invalido em leitores antigos."""
+    text = str(value if value is not None else fallback)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    text = text.replace("\r", " ").replace("\n", " ").strip()
+    return text or fallback
+
+
+def clean_layer(name: object) -> str:
+    name = ascii_clean(name, "SEM_LAYER").upper()
+    name = re.sub(r"[^A-Z0-9_\-]", "_", name)
+    name = re.sub(r"_+", "_", name).strip("_")
+    return (name or "SEM_LAYER")[:240]
+
+
+def to_float(value: object, default: float = 0.0) -> float:
+    if value is None or value == "":
+        return default
+    try:
+        if isinstance(value, str):
+            value = value.replace(",", ".")
+        out = float(value)
+        if math.isnan(out) or math.isinf(out):
+            return default
+        return out
+    except Exception:
+        return default
+
+
+def fmt(value: object) -> str:
+    v = to_float(value)
+    # 6 casas e sem zeros sobrando, suficiente para metros em planta estrutural.
+    s = f"{v:.6f}".rstrip("0").rstrip(".")
+    return s if s not in ("", "-0") else "0"
+
+
+def qcoord(value: object, tol: float) -> int:
+    """Quantiza coordenada para agrupar centros quase iguais."""
+    tol = tol if tol > 0 else TOL_COORD_DEFAULT
+    return int(round(to_float(value) / tol))
+
+
+class R12DXF:
+    def __init__(self) -> None:
+        self.layers = {"0", "TEXTO_IDENTIFICACAO"}
+        self.entities: List[str] = []
+
+    def add_layer(self, layer: object) -> str:
+        layer_name = clean_layer(layer)
+        self.layers.add(layer_name)
+        return layer_name
+
+    def line3d(
+        self,
+        layer: object,
+        x1: object,
+        y1: object,
+        z1: object,
+        x2: object,
+        y2: object,
+        z2: object,
+    ) -> None:
+        layer_name = self.add_layer(layer)
+        self.entities.extend([
+            "0", "LINE",
+            "8", layer_name,
+            "10", fmt(x1), "20", fmt(y1), "30", fmt(z1),
+            "11", fmt(x2), "21", fmt(y2), "31", fmt(z2),
+        ])
+
+    def line2d(self, layer: object, x1: object, y1: object, x2: object, y2: object) -> None:
+        self.line3d(layer, x1, y1, 0, x2, y2, 0)
+
+    def text(self, layer: object, x: object, y: object, z: object, text: object, height: float = 0.15) -> None:
+        layer_name = self.add_layer(layer)
+        content = ascii_clean(text, "SEM_ID")[:250]
+        self.entities.extend([
+            "0", "TEXT",
+            "8", layer_name,
+            "10", fmt(x), "20", fmt(y), "30", fmt(z),
+            "40", fmt(height),
+            "1", content,
+            "50", "0",
+            "7", "STANDARD",
+        ])
+
+    def build(self) -> str:
+        out: List[str] = []
+
+        # Header minimo R12.
+        out.extend([
+            "0", "SECTION", "2", "HEADER",
+            "9", "$ACADVER", "1", "AC1009",
+            "0", "ENDSEC",
+        ])
+
+        # Tables conservadoras: LTYPE + LAYER + STYLE.
+        out.extend([
+            "0", "SECTION", "2", "TABLES",
+            "0", "TABLE", "2", "LTYPE", "70", "1",
+            "0", "LTYPE", "2", "CONTINUOUS", "70", "0", "3", "Solid line", "72", "65", "73", "0", "40", "0.0",
+            "0", "ENDTAB",
+            "0", "TABLE", "2", "STYLE", "70", "1",
+            "0", "STYLE", "2", "STANDARD", "70", "0", "40", "0", "41", "1", "50", "0", "71", "0", "42", "0.2", "3", "txt", "4", "",
+            "0", "ENDTAB",
+            "0", "TABLE", "2", "LAYER", "70", str(len(self.layers)),
+        ])
+        for layer in sorted(self.layers):
+            color = "7"
+            if layer.startswith("PILAR"):
+                color = "1"
+            elif layer.startswith("VIGA"):
+                color = "3"
+            elif layer.startswith("TEXTO"):
+                color = "2"
+            out.extend(["0", "LAYER", "2", layer, "70", "0", "62", color, "6", "CONTINUOUS"])
+        out.extend(["0", "ENDTAB", "0", "ENDSEC"])
+
+        # Entidades.
+        out.extend(["0", "SECTION", "2", "ENTITIES"])
+        out.extend(self.entities)
+        out.extend(["0", "ENDSEC", "0", "EOF"])
+
+        # CRLF + newline final: alguns leitores antigos sao chatos com isso.
+        return "\r\n".join(out) + "\r\n"
+
+
+def sheet_rows(ws) -> Iterable[Dict[str, Any]]:
+    headers = [str(c.value).strip() if c.value is not None else "" for c in ws[1]]
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if all(v is None for v in row):
+            continue
+        yield dict(zip(headers, row))
+
+
+def add_vigas(wb, dxf: R12DXF, with_text: bool) -> int:
+    count = 0
+    if "VIGAS" not in wb.sheetnames:
+        return count
+    for row in sheet_rows(wb["VIGAS"]):
+        layer = row.get("layer") or "VIGA"
+        x1 = to_float(row.get("x1_m"))
+        y1 = to_float(row.get("y1_m"))
+        z1 = to_float(row.get("z1_m"))
+        x2 = to_float(row.get("x2_m"))
+        y2 = to_float(row.get("y2_m"))
+        z2 = to_float(row.get("z2_m"))
+        if abs(x1 - x2) < 1e-9 and abs(y1 - y2) < 1e-9 and abs(z1 - z2) < 1e-9:
+            continue
+        dxf.line3d(layer, x1, y1, z1, x2, y2, z2)
+        if with_text:
+            mx = (x1 + x2) / 2.0
+            my = (y1 + y2) / 2.0
+            mz = (z1 + z2) / 2.0
+            dxf.text("TEXTO_IDENTIFICACAO", mx, my, mz, row.get("id") or row.get("barra_id"), 0.12)
+        count += 1
+    return count
+
+
+def _pillar_group_key(row: Dict[str, Any], tol: float, group_by_section: bool) -> Tuple[object, ...]:
+    """
+    Agrupa segmentos verticais do mesmo pilar.
+    - Por padrao, agrupa por centro + layer/secao, preservando layer por dimensao.
+    - Com --pilar-continuo-ignora-secao, agrupa apenas por centro e usa um layer misto.
+    """
+    base_key: Tuple[object, ...] = (qcoord(row.get("x_m"), tol), qcoord(row.get("y_m"), tol))
+    if not group_by_section:
+        return base_key
+    return base_key + (clean_layer(row.get("layer") or "PILAR"), str(row.get("secao_id") or ""))
+
+
+def add_pilares_linha_central(
+    wb,
+    dxf: R12DXF,
+    with_text: bool,
+    tol: float,
+    group_by_section: bool,
+) -> int:
+    """
+    Desenha pilares como frame/linha de eixo 3D.
+
+    A aba PILARES tem normalmente um trecho por pavimento. Aqui os trechos de mesmo centro
+    sao fundidos para criar uma linha do menor z_base ao maior z_topo, ou seja, nascimento/morte.
+    """
+    if "PILARES" not in wb.sheetnames:
+        return 0
+
+    groups: Dict[Tuple[object, ...], Dict[str, Any]] = {}
+    for row in sheet_rows(wb["PILARES"]):
+        x = to_float(row.get("x_m"))
+        y = to_float(row.get("y_m"))
+        z_base = to_float(row.get("z_base_m"))
+        z_topo = to_float(row.get("z_topo_m"))
+        layer = clean_layer(row.get("layer") or "PILAR")
+        secao = str(row.get("secao_id") or "")
+        label_id = str(row.get("id") or row.get("barra_id") or "PILAR")
+
+        zmin = min(z_base, z_topo)
+        zmax = max(z_base, z_topo)
+        if abs(zmax - zmin) < 1e-9:
+            continue
+
+        key = _pillar_group_key(row, tol, group_by_section)
+        if key not in groups:
+            groups[key] = {
+                "x_sum": 0.0,
+                "y_sum": 0.0,
+                "n": 0,
+                "z_min": zmin,
+                "z_max": zmax,
+                "layers": set(),
+                "secoes": set(),
+                "ids": [],
+            }
+        g = groups[key]
+        g["x_sum"] += x
+        g["y_sum"] += y
+        g["n"] += 1
+        g["z_min"] = min(g["z_min"], zmin)
+        g["z_max"] = max(g["z_max"], zmax)
+        g["layers"].add(layer)
+        g["secoes"].add(secao)
+        g["ids"].append(label_id)
+
+    count = 0
+    for idx, g in enumerate(groups.values(), start=1):
+        x = g["x_sum"] / max(g["n"], 1)
+        y = g["y_sum"] / max(g["n"], 1)
+        z_min = g["z_min"]
+        z_max = g["z_max"]
+
+        if group_by_section and len(g["layers"]) == 1:
+            layer = next(iter(g["layers"]))
+        elif len(g["layers"]) == 1:
+            layer = next(iter(g["layers"]))
+        else:
+            layer = "PILAR_MULTIPLAS_SECOES"
+
+        dxf.line3d(layer, x, y, z_min, x, y, z_max)
+        if with_text:
+            # Texto no meio da altura do pilar. ID resumido para nao poluir.
+            text_id = f"PILAR_{idx:04d} Z{fmt(z_min)}-{fmt(z_max)}"
+            dxf.text("TEXTO_IDENTIFICACAO", x, y, (z_min + z_max) / 2.0, text_id, 0.12)
+        count += 1
+
+    return count
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Converte planilha gerada para DXF R12 por layers.")
+    parser.add_argument("xlsx", help="Caminho da planilha .xlsx")
+    parser.add_argument("--out", help="Caminho de saida .dxf. Se omitido, salva ao lado da planilha")
+    parser.add_argument("--sem-texto", action="store_true", help="Nao desenha os textos de identificacao")
+    parser.add_argument("--tol-centro-pilar", type=float, default=TOL_COORD_DEFAULT, help="Tolerancia em metros para juntar segmentos do mesmo pilar. Padrao: 0.001 m")
+    parser.add_argument("--pilar-continuo-ignora-secao", action="store_true", help="Junta pilares pelo centro mesmo que a secao/layer mude ao longo da altura")
+    args = parser.parse_args(argv)
+
+    xlsx_path = Path(args.xlsx).expanduser().resolve()
+    if not xlsx_path.exists():
+        raise FileNotFoundError(f"Arquivo nao encontrado: {xlsx_path}")
+
+    out_path = Path(args.out).expanduser().resolve() if args.out else xlsx_path.with_suffix(".dxf")
+    wb = load_workbook(xlsx_path, data_only=True, read_only=True)
+    dxf = R12DXF()
+
+    n_vigas = add_vigas(wb, dxf, with_text=not args.sem_texto)
+    n_pilares = add_pilares_linha_central(
+        wb,
+        dxf,
+        with_text=not args.sem_texto,
+        tol=args.tol_centro_pilar,
+        group_by_section=not args.pilar_continuo_ignora_secao,
+    )
+
+    out_path.write_text(dxf.build(), encoding="ascii", errors="ignore", newline="")
+
+    print("DXF R12 / 3D gerado com sucesso:")
+    print(out_path)
+    print(f"Vigas desenhadas: {n_vigas}")
+    print(f"Pilares desenhados como linhas centrais continuas: {n_pilares}")
+    print(f"Layers: {len(dxf.layers)}")
+    print("Pilares: linha 3D no centro, do menor z_base ao maior z_topo encontrado na planilha.")
+    print("Dica: para ver os pilares, use vista isometrica/3D no CAD. Em planta, pilar vertical aparece como ponto.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print("ERRO ao gerar DXF:")
+        print(exc)
+        raise
+
+
+================================================================================
+ARQUIVO: scripts/dxf_corrigido_para_excel.py
+================================================================================
+
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+"""
+Converte um DXF corrigido manualmente no CAD para uma nova planilha Excel.
+
+Objetivo da V8:
+- Permitir o ciclo Excel -> DXF -> correcao no CAD -> Excel corrigido -> SAP2000.
+- Ler entidades LINE em layers VIGA_* e PILAR_*.
+- Ler LWPOLYLINE simples como sequencia de segmentos, se existir.
+- Extrair dimensoes das secoes a partir do nome do layer: VIGA_15X70, PILAR_25X60 etc.
+- Gerar abas compativeis com excel_para_sap2000.py e excel_para_dxf.py.
+
+Regras importantes para editar no CAD:
+- Use linhas comuns (LINE). Se desenhar polilinha, use EXPLODE antes de salvar, ou salve como LWPOLYLINE simples.
+- Vigas precisam ficar em layers tipo VIGA_15X70.
+- Pilares precisam ficar em layers tipo PILAR_25X60.
+- Pilares devem ser linhas 3D verticais: mesmo X/Y e Z de nascimento/topo.
+- Se criar uma secao nova, crie o layer com o padrao TIPO_BXH em centimetros.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+import argparse
+import math
+import re
+import unicodedata
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+HEADER_FILL = PatternFill("solid", fgColor="1F4E78")
+HEADER_FONT = Font(color="FFFFFF", bold=True)
+THIN = Side(style="thin", color="D9E2F3")
+
+TOL_NODE_DEFAULT = 0.001  # m
+
+
+@dataclass
+class DxfSegment:
+    layer: str
+    x1: float
+    y1: float
+    z1: float
+    x2: float
+    y2: float
+    z2: float
+    source_entity: str
+
+    @property
+    def length(self) -> float:
+        dx = self.x2 - self.x1
+        dy = self.y2 - self.y1
+        dz = self.z2 - self.z1
+        return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+    @property
+    def length_xy(self) -> float:
+        return math.sqrt((self.x2 - self.x1) ** 2 + (self.y2 - self.y1) ** 2)
+
+
+@dataclass(frozen=True)
+class SectionInfo:
+    tipo: str
+    largura_cm: float
+    altura_cm: float
+    layer: str
+
+    @property
+    def secao_id(self) -> str:
+        b = fmt_dim_cm(self.largura_cm)
+        h = fmt_dim_cm(self.altura_cm)
+        return f"{self.tipo}_{b}X{h}"
+
+
+def ascii_clean(value: Any, fallback: str = "SEM_TEXTO") -> str:
+    text = str(value if value is not None else fallback)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    text = text.replace("\r", " ").replace("\n", " ").strip()
+    return text or fallback
+
+
+def clean_layer(name: Any) -> str:
+    name = ascii_clean(name, "SEM_LAYER").upper()
+    name = re.sub(r"[^A-Z0-9_\-]", "_", name)
+    name = re.sub(r"_+", "_", name).strip("_")
+    return name or "SEM_LAYER"
+
+
+def to_float(value: Any, default: float = 0.0) -> float:
+    if value is None or value == "":
+        return default
+    try:
+        if isinstance(value, str):
+            value = value.replace(",", ".")
+        out = float(value)
+        if math.isnan(out) or math.isinf(out):
+            return default
+        return out
+    except Exception:
+        return default
+
+
+def fmt_num(value: float) -> float:
+    return round(float(value), 6)
+
+
+def fmt_dim_cm(value: float) -> str:
+    v = float(value)
+    if abs(v - round(v)) < 1e-6:
+        return str(int(round(v)))
+    return (f"{v:.2f}".rstrip("0").rstrip(".")).replace(",", ".")
+
+
+def parse_section_from_layer(layer: str) -> Optional[SectionInfo]:
+    """Extrai VIGA_15X70 ou PILAR_25X60. Dimensoes em cm."""
+    layer_clean = clean_layer(layer)
+    m = re.search(r"\b(VIGA|PILAR)[_\- ]*([0-9]+(?:[\.,][0-9]+)?)\s*X\s*([0-9]+(?:[\.,][0-9]+)?)\b", layer_clean)
+    if not m:
+        return None
+    tipo = m.group(1)
+    b = to_float(m.group(2))
+    h = to_float(m.group(3))
+    if b <= 0 or h <= 0:
+        return None
+    return SectionInfo(tipo=tipo, largura_cm=b, altura_cm=h, layer=layer_clean)
+
+
+def read_dxf_pairs(dxf_path: Path) -> List[Tuple[str, str]]:
+    text = dxf_path.read_text(encoding="latin-1", errors="ignore")
+    lines = text.splitlines()
+    pairs: List[Tuple[str, str]] = []
+    i = 0
+    while i + 1 < len(lines):
+        code = lines[i].strip()
+        value = lines[i + 1].strip()
+        pairs.append((code, value))
+        i += 2
+    return pairs
+
+
+def entity_to_dict(entity_pairs: List[Tuple[str, str]]) -> Dict[str, List[str]]:
+    d: Dict[str, List[str]] = {}
+    for code, value in entity_pairs:
+        d.setdefault(code, []).append(value)
+    return d
+
+
+def first_float(d: Dict[str, List[str]], code: str, default: float = 0.0) -> float:
+    values = d.get(code)
+    if not values:
+        return default
+    return to_float(values[0], default)
+
+
+def first_str(d: Dict[str, List[str]], code: str, default: str = "0") -> str:
+    values = d.get(code)
+    return values[0] if values else default
+
+
+def parse_line_entity(entity_pairs: List[Tuple[str, str]]) -> Optional[DxfSegment]:
+    d = entity_to_dict(entity_pairs)
+    layer = clean_layer(first_str(d, "8", "0"))
+    return DxfSegment(
+        layer=layer,
+        x1=first_float(d, "10"),
+        y1=first_float(d, "20"),
+        z1=first_float(d, "30"),
+        x2=first_float(d, "11"),
+        y2=first_float(d, "21"),
+        z2=first_float(d, "31"),
+        source_entity="LINE",
+    )
+
+
+def parse_lwpolyline_entity(entity_pairs: List[Tuple[str, str]]) -> List[DxfSegment]:
+    d = entity_to_dict(entity_pairs)
+    layer = clean_layer(first_str(d, "8", "0"))
+    xs = [to_float(v) for v in d.get("10", [])]
+    ys = [to_float(v) for v in d.get("20", [])]
+    elevation = first_float(d, "38", 0.0)
+    flags = int(first_float(d, "70", 0.0))
+    n = min(len(xs), len(ys))
+    if n < 2:
+        return []
+    pts = [(xs[i], ys[i], elevation) for i in range(n)]
+    if flags & 1:
+        pts.append(pts[0])
+    segs: List[DxfSegment] = []
+    for a, b in zip(pts, pts[1:]):
+        segs.append(DxfSegment(layer=layer, x1=a[0], y1=a[1], z1=a[2], x2=b[0], y2=b[1], z2=b[2], source_entity="LWPOLYLINE"))
+    return segs
+
+
+def parse_dxf_segments(dxf_path: Path) -> Tuple[List[DxfSegment], Dict[str, int]]:
+    pairs = read_dxf_pairs(dxf_path)
+    segments: List[DxfSegment] = []
+    stats: Dict[str, int] = {}
+
+    current_type: Optional[str] = None
+    current_pairs: List[Tuple[str, str]] = []
+
+    def flush() -> None:
+        nonlocal current_type, current_pairs, segments, stats
+        if not current_type:
+            return
+        stats[current_type] = stats.get(current_type, 0) + 1
+        if current_type == "LINE":
+            seg = parse_line_entity(current_pairs)
+            if seg:
+                segments.append(seg)
+        elif current_type == "LWPOLYLINE":
+            segments.extend(parse_lwpolyline_entity(current_pairs))
+        current_type = None
+        current_pairs = []
+
+    for code, value in pairs:
+        if code == "0":
+            flush()
+            current_type = value.upper().strip()
+            current_pairs = []
+        else:
+            current_pairs.append((code, value))
+    flush()
+
+    return segments, stats
+
+
+def qnode(x: float, y: float, z: float, tol: float) -> Tuple[int, int, int]:
+    tol = tol if tol > 0 else TOL_NODE_DEFAULT
+    return (int(round(x / tol)), int(round(y / tol)), int(round(z / tol)))
+
+
+def classify_segments(segments: Iterable[DxfSegment], tol_node: float) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[Tuple[int, int, int], int], Dict[int, Tuple[float, float, float]], List[List[Any]], Dict[str, SectionInfo]]:
+    """
+    Classifica linhas do DXF em VIGAS/PILARES e cria nos.
+
+    V8.1: pilares sao automaticamente quebrados nos niveis em que existem pontas
+    de vigas exatamente sobre o eixo do pilar. Isso evita importar um pilar continuo
+    sem no intermediario no SAP2000 quando ha viga chegando no meio da altura.
+    """
+    node_index: Dict[Tuple[int, int, int], int] = {}
+    nodes: Dict[int, Tuple[float, float, float]] = {}
+    warnings: List[List[Any]] = []
+    sections: Dict[str, SectionInfo] = {}
+
+    raw_vigas: List[Tuple[DxfSegment, SectionInfo]] = []
+    raw_pilares: List[Tuple[DxfSegment, SectionInfo]] = []
+    ignored = 0
+
+    for seg in segments:
+        layer = clean_layer(seg.layer)
+        sec = parse_section_from_layer(layer)
+        if sec is None or sec.tipo not in {"VIGA", "PILAR"}:
+            if layer not in {"0", "TEXTO_IDENTIFICACAO", "DEFPOINTS"}:
+                ignored += 1
+            continue
+        if seg.length < 1e-9:
+            warnings.append([f"Entidade ignorada por comprimento zero no layer {layer}."])
+            continue
+        sections[sec.secao_id] = sec
+        if sec.tipo == "VIGA":
+            raw_vigas.append((seg, sec))
+        else:
+            raw_pilares.append((seg, sec))
+
+    def get_node(x: float, y: float, z: float) -> int:
+        key = qnode(x, y, z, tol_node)
+        if key not in node_index:
+            nid = len(node_index) + 1
+            node_index[key] = nid
+            nodes[nid] = (fmt_num(x), fmt_num(y), fmt_num(z))
+        return node_index[key]
+
+    # Pontas de vigas, usadas para quebrar pilares verticais nos pontos de encontro.
+    beam_points: List[Tuple[float, float, float]] = []
+    for seg, _sec in raw_vigas:
+        beam_points.append((seg.x1, seg.y1, seg.z1))
+        beam_points.append((seg.x2, seg.y2, seg.z2))
+
+    def same_xy(xa: float, ya: float, xb: float, yb: float) -> bool:
+        return math.sqrt((xa - xb) ** 2 + (ya - yb) ** 2) <= max(tol_node, 0.001)
+
+    vigas: List[Dict[str, Any]] = []
+    pilares: List[Dict[str, Any]] = []
+
+    # Primeiro cria as vigas, preservando geometria corrigida no DXF.
+    v_count = 1
+    for seg, sec in raw_vigas:
+        ni = get_node(seg.x1, seg.y1, seg.z1)
+        nj = get_node(seg.x2, seg.y2, seg.z2)
+        vigas.append({
+            "id": f"V{v_count:04d}",
+            "barra_id": 800000 + v_count,
+            "no_i": ni,
+            "no_j": nj,
+            "x1_m": fmt_num(seg.x1),
+            "y1_m": fmt_num(seg.y1),
+            "z1_m": fmt_num(seg.z1),
+            "x2_m": fmt_num(seg.x2),
+            "y2_m": fmt_num(seg.y2),
+            "z2_m": fmt_num(seg.z2),
+            "comprimento_m": fmt_num(seg.length),
+            "secao_id": sec.secao_id,
+            "largura_cm": sec.largura_cm,
+            "altura_cm": sec.altura_cm,
+            "layer": clean_layer(seg.layer),
+            "angulo_graus": "",
+            "source_entity": seg.source_entity,
+        })
+        v_count += 1
+
+    # Depois cria pilares. Se houver vigas chegando no meio da altura, quebra o pilar em trechos.
+    p_count = 1
+    split_count = 0
+    for seg, sec in raw_pilares:
+        layer = clean_layer(seg.layer)
+        if seg.length_xy > max(tol_node, 0.001):
+            warnings.append([
+                f"Pilar em layer {layer} nao esta vertical em planta. Ele foi mantido como PILAR, mas confira X/Y inicial e final."
+            ])
+        z_base = min(seg.z1, seg.z2)
+        z_topo = max(seg.z1, seg.z2)
+        x = (seg.x1 + seg.x2) / 2.0
+        y = (seg.y1 + seg.y2) / 2.0
+
+        z_values = [z_base, z_topo]
+        for bx, by, bz in beam_points:
+            if same_xy(x, y, bx, by) and z_base + 1e-9 < bz < z_topo - 1e-9:
+                z_values.append(bz)
+        z_values = sorted(set(round(z, 6) for z in z_values))
+
+        if len(z_values) > 2:
+            split_count += len(z_values) - 2
+
+        for za, zb in zip(z_values, z_values[1:]):
+            if abs(zb - za) < 1e-9:
+                continue
+            ni = get_node(x, y, za)
+            nj = get_node(x, y, zb)
+            pilares.append({
+                "id": f"P{p_count:04d}",
+                "barra_id": 900000 + p_count,
+                "no_i": ni,
+                "no_j": nj,
+                "x_m": fmt_num(x),
+                "y_m": fmt_num(y),
+                "z_base_m": fmt_num(za),
+                "z_topo_m": fmt_num(zb),
+                "altura_m": fmt_num(zb - za),
+                "secao_id": sec.secao_id,
+                "largura_cm": sec.largura_cm,
+                "altura_cm": sec.altura_cm,
+                "layer": layer,
+                "angulo_graus": "",
+                "source_entity": seg.source_entity,
+            })
+            p_count += 1
+
+    if ignored:
+        warnings.append([f"{ignored} entidade(s) em layers sem padrao VIGA_BXH/PILAR_BXH foram ignoradas."])
+    if split_count:
+        warnings.append([f"Pilares quebrados automaticamente em {split_count} ponto(s) intermediario(s) para conectar vigas no SAP2000."])
+
+    return vigas, pilares, node_index, nodes, warnings, sections
+
+
+def style_sheet(ws) -> None:
+    ws.freeze_panes = "A2"
+    for cell in ws[1]:
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+        cell.alignment = Alignment(horizontal="center")
+    for row in ws.iter_rows():
+        for cell in row:
+            cell.border = Border(bottom=THIN)
+            cell.alignment = Alignment(vertical="top")
+    for column_cells in ws.columns:
+        max_len = 0
+        col = column_cells[0].column
+        for cell in column_cells:
+            val = "" if cell.value is None else str(cell.value)
+            max_len = max(max_len, len(val))
+        ws.column_dimensions[get_column_letter(col)].width = min(max(max_len + 2, 10), 45)
+
+
+def append_sheet(wb: Workbook, title: str, headers: List[str], rows: List[List[Any]]) -> None:
+    ws = wb.create_sheet(title)
+    ws.append(headers)
+    for row in rows:
+        ws.append(row)
+    style_sheet(ws)
+
+
+def build_workbook_from_dxf(dxf_path: Path, tol_node: float = TOL_NODE_DEFAULT) -> Workbook:
+    segments, stats = parse_dxf_segments(dxf_path)
+    vigas, pilares, _node_index, nodes, warnings, sections = classify_segments(segments, tol_node=tol_node)
+
+    wb = Workbook()
+    wb.remove(wb.active)
+
+    append_sheet(
+        wb,
+        "RESUMO",
+        ["item", "valor"],
+        [
+            ["arquivo_origem_dxf", str(dxf_path)],
+            ["entidades_line_lidas", stats.get("LINE", 0)],
+            ["entidades_lwpolyline_lidas", stats.get("LWPOLYLINE", 0)],
+            ["segmentos_total_lidos", len(segments)],
+            ["nos", len(nodes)],
+            ["secoes", len(sections)],
+            ["pilares", len(pilares)],
+            ["vigas", len(vigas)],
+            ["observacao", "Planilha gerada a partir de DXF corrigido manualmente."],
+        ],
+    )
+
+    append_sheet(wb, "PAVIMENTOS", ["linha_original"], [])
+    append_sheet(wb, "NOS", ["no", "x_m", "y_m", "z_m"], [[nid, x, y, z] for nid, (x, y, z) in sorted(nodes.items())])
+    append_sheet(wb, "MATERIAIS", ["material_id", "nome", "raw"], [[1, "CONC_AUTO", "Material automatico para SAP2000"]])
+
+    section_rows = []
+    for sec in sorted(sections.values(), key=lambda s: (s.tipo, s.largura_cm, s.altura_cm, s.layer)):
+        section_rows.append([sec.secao_id, sec.largura_cm / 100.0, sec.altura_cm / 100.0, sec.largura_cm, sec.altura_cm, sec.tipo, sec.layer])
+    append_sheet(wb, "SECOES", ["secao_id", "largura_m", "altura_m", "largura_cm", "altura_cm", "tipo_secao", "raw"], section_rows)
+
+    barras_rows: List[List[Any]] = []
+    for p in pilares:
+        barras_rows.append([
+            p["barra_id"], "PILAR", p["no_i"], p["no_j"], 1, "CONC_AUTO", p["secao_id"],
+            p["x_m"], p["y_m"], p["z_base_m"], p["x_m"], p["y_m"], p["z_topo_m"],
+            0, p["altura_m"], p["largura_cm"], p["altura_cm"], p["layer"], p.get("angulo_graus", ""), p["source_entity"],
+        ])
+    for v in vigas:
+        barras_rows.append([
+            v["barra_id"], "VIGA", v["no_i"], v["no_j"], 1, "CONC_AUTO", v["secao_id"],
+            v["x1_m"], v["y1_m"], v["z1_m"], v["x2_m"], v["y2_m"], v["z2_m"],
+            math.sqrt((v["x2_m"] - v["x1_m"]) ** 2 + (v["y2_m"] - v["y1_m"]) ** 2),
+            v["comprimento_m"], v["largura_cm"], v["altura_cm"], v["layer"], v.get("angulo_graus", ""), v["source_entity"],
+        ])
+    append_sheet(
+        wb,
+        "BARRAS",
+        [
+            "barra_id", "classe", "no_i", "no_j", "material_id", "material", "secao_id",
+            "x1_m", "y1_m", "z1_m", "x2_m", "y2_m", "z2_m",
+            "comp_xy_m", "comp_3d_m", "largura_cm", "altura_cm", "layer", "angulo_graus", "raw",
+        ],
+        barras_rows,
+    )
+
+    append_sheet(
+        wb,
+        "PILARES",
+        ["id", "barra_id", "no_i", "no_j", "x_m", "y_m", "z_base_m", "z_topo_m", "altura_m", "secao_id", "largura_cm", "altura_cm", "layer", "angulo_graus", "source_entity"],
+        [[p[h] for h in ["id", "barra_id", "no_i", "no_j", "x_m", "y_m", "z_base_m", "z_topo_m", "altura_m", "secao_id", "largura_cm", "altura_cm", "layer", "angulo_graus", "source_entity"]] for p in pilares],
+    )
+
+    append_sheet(
+        wb,
+        "VIGAS",
+        ["id", "barra_id", "no_i", "no_j", "x1_m", "y1_m", "z1_m", "x2_m", "y2_m", "z2_m", "comprimento_m", "secao_id", "largura_cm", "altura_cm", "layer", "angulo_graus", "source_entity"],
+        [[v[h] for h in ["id", "barra_id", "no_i", "no_j", "x1_m", "y1_m", "z1_m", "x2_m", "y2_m", "z2_m", "comprimento_m", "secao_id", "largura_cm", "altura_cm", "layer", "angulo_graus", "source_entity"]] for v in vigas],
+    )
+
+    append_sheet(wb, "RIGIDOS", ["barra_id", "no_i", "no_j", "x1_m", "y1_m", "z1_m", "x2_m", "y2_m", "z2_m", "comp_3d_m", "secao_id", "layer"], [])
+
+    layer_counts: Dict[str, int] = {}
+    for row in vigas:
+        layer_counts[row["layer"]] = layer_counts.get(row["layer"], 0) + 1
+    for row in pilares:
+        layer_counts[row["layer"]] = layer_counts.get(row["layer"], 0) + 1
+    append_sheet(wb, "LAYERS", ["layer", "quantidade"], [[k, v] for k, v in sorted(layer_counts.items())])
+
+    warnings.insert(0, ["DXF corrigido lido. Confirme se layers seguem VIGA_BXH e PILAR_BXH antes de importar no SAP2000."])
+    warnings.append(["Se alguma viga/pilar nao apareceu, confira se a entidade esta como LINE e no layer correto."])
+    warnings.append(["DXF corrigido nao guarda automaticamente a orientacao da secao dos pilares. Se precisar, preencha manualmente a coluna angulo_graus antes de importar no SAP2000."])
+    append_sheet(wb, "AVISOS", ["aviso"], warnings)
+
+    return wb
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Converte DXF corrigido manualmente para Excel compativel com SAP2000.")
+    parser.add_argument("dxf", help="Caminho do DXF corrigido")
+    parser.add_argument("--out", help="Caminho de saida .xlsx. Se omitido, salva ao lado do DXF")
+    parser.add_argument("--tol-node", type=float, default=TOL_NODE_DEFAULT, help="Tolerancia de fusao de nos em metros. Padrao: 0.001")
+    args = parser.parse_args(argv)
+
+    dxf_path = Path(args.dxf).expanduser().resolve()
+    if not dxf_path.exists():
+        raise FileNotFoundError(f"DXF nao encontrado: {dxf_path}")
+
+    out_path = Path(args.out).expanduser().resolve() if args.out else dxf_path.with_name(dxf_path.stem + "_CORRIGIDO_estrutura.xlsx")
+    wb = build_workbook_from_dxf(dxf_path, tol_node=args.tol_node)
+    wb.save(out_path)
+
+    print("Excel corrigido gerado com sucesso a partir do DXF:")
+    print(out_path)
+    print("Agora voce pode arrastar essa planilha no BAT de simulacao/importacao SAP2000.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print("ERRO ao converter DXF corrigido para Excel:")
+        print(exc)
+        raise
+
+
+================================================================================
+ARQUIVO: scripts/excel_para_sap2000.py
+================================================================================
+
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+"""
+Importa a planilha gerada do .POR para o SAP2000 via OAPI/COM.
+
+Versao 12 - MVP defensivo + importacao incremental + orientacao real de pilares do .POR + vigas pelo topo:
+- Le abas NOS, SECOES, PILARES e VIGAS.
+- Cria material concreto generico.
+- Cria secoes retangulares usando largura_cm/altura_cm.
+- Cria frame objects por coordenadas, com nomes e secoes.
+- Mantem pilares segmentados por pavimento/no para preservar conectividade.
+- Possui modo --dry-run para conferir contagens sem abrir SAP2000.
+- Possui modo incremental para inserir no SAP2000 ja aberto sem limpar o modelo.
+- Le angulo_sap_graus/angulo_graus, principalmente em PILARES, para aplicar rotacao local da secao.
+- No modo incremental, atualiza rotacao/secao de barras existentes coincidentes quando solicitado.
+- Aplica Insertion Point/Cardinal Point nas VIGAS para que o nivel informado represente o TOPO da viga.
+
+IMPORTANTE:
+Este arquivo chama metodos usuais da OAPI do SAP2000, mas a instalacao/versao local
+pode variar. Por isso o codigo isola chamadas COM, gera log detalhado e nao fecha a tela.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+import argparse
+import platform
+import math
+import re
+import sys
+import traceback
+from datetime import datetime
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from openpyxl import load_workbook
+
+
+# Enumeracoes CSI usadas comumente na OAPI.
+# Confirmar na documentacao instalada do SAP2000 caso sua versao use valores diferentes.
+CSI_MAT_CONCRETE = 2
+CSI_UNITS_TON_M_C = 12  # Tonf, metro, Celsius. Em algumas docs aparece como Ton_m_C.
+CSI_UNITS_KN_M_C = 6
+
+# Cardinal points CSI para frames. Conforme documentacao: 8 = top center, 10 = centroid.
+CSI_CARDINAL_CENTROID = 10
+CSI_CARDINAL_TOP_CENTER = 8
+CSI_ITEM_TYPE_OBJECTS = 0
+
+
+@dataclass(frozen=True)
+class SapSection:
+    name: str
+    b_m: float
+    h_m: float
+    raw_layer: str
+    source: str
+
+
+@dataclass(frozen=True)
+class SapFrame:
+    user_name: str
+    tipo: str
+    section_name: str
+    x1: float
+    y1: float
+    z1: float
+    x2: float
+    y2: float
+    z2: float
+    no_i: Optional[int]
+    no_j: Optional[int]
+    source_barra_id: Optional[int]
+    angle_deg: Optional[float] = None
+    insertion_cardinal: Optional[int] = None
+    insertion_stiff_transform: bool = True
+
+    @property
+    def length(self) -> float:
+        dx = self.x2 - self.x1
+        dy = self.y2 - self.y1
+        dz = self.z2 - self.z1
+        return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
+@dataclass
+class SapImportData:
+    source_xlsx: Path
+    sections: Dict[str, SapSection]
+    frames: List[SapFrame]
+    warnings: List[str]
+
+
+@dataclass
+class SapImportResult:
+    warnings: List[str]
+    created_frames: int = 0
+    skipped_duplicate_frames: int = 0
+    created_points: int = 0
+    reused_points: int = 0
+    created_sections: int = 0
+    reused_sections: int = 0
+    updated_existing_frames: int = 0
+    group_name: Optional[str] = None
+    report_path: Optional[Path] = None
+
+
+def clean_sap_name(value: Any, fallback: str = "SEM_NOME") -> str:
+    text = str(value if value is not None else fallback).strip().upper()
+    text = text.replace("Ã", "A").replace("Õ", "O").replace("Ç", "C")
+    text = re.sub(r"[^A-Z0-9_\-.]", "_", text)
+    text = re.sub(r"_+", "_", text).strip("_")
+    return (text or fallback)[:60]
+
+
+def to_float(value: Any, default: float = 0.0) -> float:
+    if value is None or value == "":
+        return default
+    try:
+        if isinstance(value, str):
+            value = value.replace(",", ".")
+        out = float(value)
+        if math.isnan(out) or math.isinf(out):
+            return default
+        return out
+    except Exception:
+        return default
+
+
+def to_int_or_none(value: Any) -> Optional[int]:
+    if value is None or value == "":
+        return None
+    try:
+        return int(float(str(value).replace(",", ".")))
+    except Exception:
+        return None
+
+
+def first_present(row: Dict[str, Any], *keys: str) -> Any:
+    """Retorna o primeiro valor realmente preenchido; preserva zero numerico."""
+    for key in keys:
+        value = row.get(key)
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def sheet_rows(ws) -> Iterable[Dict[str, Any]]:
+    headers = [str(c.value).strip() if c.value is not None else "" for c in ws[1]]
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if all(v is None for v in row):
+            continue
+        yield dict(zip(headers, row))
+
+
+def section_name_from_row(row: Dict[str, Any], prefix: str) -> str:
+    layer = row.get("layer")
+    if layer:
+        return clean_sap_name(layer)
+    b = int(round(to_float(row.get("largura_cm"))))
+    h = int(round(to_float(row.get("altura_cm"))))
+    return clean_sap_name(f"{prefix}_{b}X{h}")
+
+
+def add_section(
+    sections: Dict[str, SapSection],
+    warnings: List[str],
+    name: str,
+    b_cm: Any,
+    h_cm: Any,
+    raw_layer: Any,
+    source: str,
+) -> None:
+    b = to_float(b_cm) / 100.0
+    h = to_float(h_cm) / 100.0
+    if b <= 0 or h <= 0:
+        warnings.append(f"Secao ignorada por dimensao invalida: {name} b_cm={b_cm} h_cm={h_cm} origem={source}")
+        return
+    if name in sections:
+        old = sections[name]
+        if abs(old.b_m - b) > 1e-6 or abs(old.h_m - h) > 1e-6:
+            warnings.append(
+                f"Secao duplicada com dimensoes diferentes: {name}. Mantida {old.b_m}x{old.h_m} m; ignorada {b}x{h} m."
+            )
+        return
+    sections[name] = SapSection(name=name, b_m=b, h_m=h, raw_layer=str(raw_layer or name), source=source)
+
+
+def load_sap_import_data(
+    xlsx_path: str | Path,
+    include_rigidos: bool = False,
+    vigas_por_topo: bool = True,
+    cardinal_vigas: int = CSI_CARDINAL_TOP_CENTER,
+    stiff_transform_vigas: bool = True,
+) -> SapImportData:
+    xlsx_path = Path(xlsx_path).expanduser().resolve()
+    if not xlsx_path.exists():
+        raise FileNotFoundError(f"Planilha nao encontrada: {xlsx_path}")
+
+    wb = load_workbook(xlsx_path, data_only=True, read_only=True)
+    warnings: List[str] = []
+    sections: Dict[str, SapSection] = {}
+    frames: List[SapFrame] = []
+
+    if "PILARES" not in wb.sheetnames:
+        warnings.append("Aba PILARES nao encontrada.")
+    else:
+        idx = 1
+        for row in sheet_rows(wb["PILARES"]):
+            name = section_name_from_row(row, "PILAR")
+            add_section(sections, warnings, name, row.get("largura_cm"), row.get("altura_cm"), row.get("layer"), "PILARES")
+            if name not in sections:
+                continue
+            x = to_float(row.get("x_m"))
+            y = to_float(row.get("y_m"))
+            z1 = to_float(row.get("z_base_m"))
+            z2 = to_float(row.get("z_topo_m"))
+            if abs(z2 - z1) < 1e-9:
+                warnings.append(f"Pilar ignorado por altura zero: {row}")
+                continue
+            barra_id = to_int_or_none(row.get("barra_id"))
+            user_name = clean_sap_name(row.get("id") or f"P{idx:04d}")
+            angle = first_present(row, "angulo_sap_graus", "angulo_graus", "rotacao_graus", "angle_deg")
+            frames.append(
+                SapFrame(
+                    user_name=user_name,
+                    tipo="PILAR",
+                    section_name=name,
+                    x1=x,
+                    y1=y,
+                    z1=z1,
+                    x2=x,
+                    y2=y,
+                    z2=z2,
+                    no_i=to_int_or_none(row.get("no_i")),
+                    no_j=to_int_or_none(row.get("no_j")),
+                    source_barra_id=barra_id,
+                    angle_deg=to_float(angle, default=float("nan")) if angle not in (None, "") else None,
+                )
+            )
+            idx += 1
+
+    if "VIGAS" not in wb.sheetnames:
+        warnings.append("Aba VIGAS nao encontrada.")
+    else:
+        idx = 1
+        for row in sheet_rows(wb["VIGAS"]):
+            name = section_name_from_row(row, "VIGA")
+            add_section(sections, warnings, name, row.get("largura_cm"), row.get("altura_cm"), row.get("layer"), "VIGAS")
+            if name not in sections:
+                continue
+            x1 = to_float(row.get("x1_m"))
+            y1 = to_float(row.get("y1_m"))
+            z1 = to_float(row.get("z1_m"))
+            x2 = to_float(row.get("x2_m"))
+            y2 = to_float(row.get("y2_m"))
+            z2 = to_float(row.get("z2_m"))
+            if math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2 + (z2 - z1) ** 2) < 1e-9:
+                warnings.append(f"Viga ignorada por comprimento zero: {row}")
+                continue
+            user_name = clean_sap_name(row.get("id") or f"V{idx:04d}")
+            angle = first_present(row, "angulo_sap_graus", "angulo_graus", "rotacao_graus", "angle_deg")
+            frames.append(
+                SapFrame(
+                    user_name=user_name,
+                    tipo="VIGA",
+                    section_name=name,
+                    x1=x1,
+                    y1=y1,
+                    z1=z1,
+                    x2=x2,
+                    y2=y2,
+                    z2=z2,
+                    no_i=to_int_or_none(row.get("no_i")),
+                    no_j=to_int_or_none(row.get("no_j")),
+                    source_barra_id=to_int_or_none(row.get("barra_id")),
+                    angle_deg=to_float(angle, default=float("nan")) if angle not in (None, "") else None,
+                    insertion_cardinal=cardinal_vigas if vigas_por_topo else None,
+                    insertion_stiff_transform=bool(stiff_transform_vigas),
+                )
+            )
+            idx += 1
+
+    if include_rigidos and "RIGIDOS" in wb.sheetnames:
+        idx = 1
+        for row in sheet_rows(wb["RIGIDOS"]):
+            sec_name = "RIGIDO_AUXILIAR"
+            add_section(sections, warnings, sec_name, 5, 5, sec_name, "RIGIDOS")
+            frames.append(
+                SapFrame(
+                    user_name=clean_sap_name(f"R{idx:04d}"),
+                    tipo="RIGIDO",
+                    section_name=sec_name,
+                    x1=to_float(row.get("x1_m")),
+                    y1=to_float(row.get("y1_m")),
+                    z1=to_float(row.get("z1_m")),
+                    x2=to_float(row.get("x2_m")),
+                    y2=to_float(row.get("y2_m")),
+                    z2=to_float(row.get("z2_m")),
+                    no_i=to_int_or_none(row.get("no_i")),
+                    no_j=to_int_or_none(row.get("no_j")),
+                    source_barra_id=to_int_or_none(row.get("barra_id")),
+                )
+            )
+            idx += 1
+
+    # Warnings especificos de engenharia/modelagem.
+    if frames:
+        n_ang = sum(1 for f in frames if f.angle_deg is not None and not math.isnan(f.angle_deg))
+        if n_ang:
+            warnings.append(
+                f"V12: {n_ang} elemento(s) possuem angulo_sap_graus/angulo_graus e terao tentativa de rotacao local no SAP2000. "
+                "Confira visualmente um pilar 25x60/15x164 para validar se o sinal/eixo local bate com sua versao do SAP2000."
+            )
+        else:
+            warnings.append(
+                "Orientacao local das secoes nao foi informada. "
+                "Se necessario, adicione coluna angulo_graus nas abas PILARES/VIGAS."
+            )
+        if vigas_por_topo:
+            warnings.append(
+                f"V12: vigas serao importadas com Insertion Point/Cardinal Point {cardinal_vigas} "
+                "para que o eixo informado na planilha represente o TOPO da viga, nao o centroide."
+            )
+        warnings.append(
+            "Offsets rigidos/releases/cargas/apoios nao sao importados nesta versao. "
+            "Conferir no SAP2000 antes de analisar."
+        )
+
+    return SapImportData(source_xlsx=xlsx_path, sections=sections, frames=frames, warnings=warnings)
+
+
+def build_preview_text(data: SapImportData) -> str:
+    n_p = sum(1 for f in data.frames if f.tipo == "PILAR")
+    n_v = sum(1 for f in data.frames if f.tipo == "VIGA")
+    n_r = sum(1 for f in data.frames if f.tipo == "RIGIDO")
+    lines: List[str] = []
+    lines.append("PREVIEW IMPORTACAO SAP2000")
+    lines.append("=" * 40)
+    lines.append(f"Planilha: {data.source_xlsx}")
+    lines.append(f"Secoes: {len(data.sections)}")
+    lines.append(f"Frames totais: {len(data.frames)}")
+    lines.append(f"Pilares: {n_p}")
+    lines.append(f"Vigas: {n_v}")
+    lines.append(f"Rigidos: {n_r}")
+    lines.append("")
+    lines.append("SECOES")
+    lines.append("-" * 40)
+    for s in sorted(data.sections.values(), key=lambda x: x.name):
+        lines.append(f"{s.name:30s} b={s.b_m:.4f} m  h={s.h_m:.4f} m  origem={s.source}")
+    lines.append("")
+    lines.append("PRIMEIROS ELEMENTOS")
+    lines.append("-" * 40)
+    for f in data.frames[:40]:
+        ang_txt = ""
+        if f.angle_deg is not None and not math.isnan(f.angle_deg):
+            ang_txt = f"  ang={f.angle_deg:.1f}g"
+        ins_txt = ""
+        if f.insertion_cardinal is not None:
+            ins_txt = f"  ins={f.insertion_cardinal}"
+        lines.append(
+            f"{f.user_name:10s} {f.tipo:6s} {f.section_name:25s} "
+            f"({f.x1:.3f},{f.y1:.3f},{f.z1:.3f}) -> ({f.x2:.3f},{f.y2:.3f},{f.z2:.3f}){ang_txt}{ins_txt}"
+        )
+    if len(data.frames) > 40:
+        lines.append(f"... mais {len(data.frames) - 40} elementos")
+    lines.append("")
+    lines.append("AVISOS")
+    lines.append("-" * 40)
+    for w in data.warnings:
+        lines.append(f"- {w}")
+    return "\n".join(lines) + "\n"
+
+
+class Sap2000ComAdapter:
+    """Adaptador defensivo para SAP2000 OAPI/COM.
+
+    V7: tenta primeiro com comtypes + SAP2000v1.Helper, que e o caminho mais comum
+    nos exemplos atuais da CSI. O pywin32 fica como fallback.
+
+    Observacao importante:
+    O erro "Nao ha suporte para esta interface" ao acessar SapObject.SapModel
+    normalmente indica que o Python pegou um objeto COM sem a interface correta.
+    Por isso esta versao usa Helper + QueryInterface quando possivel.
+    """
+
+    HELPER_PROG_IDS = [
+        "SAP2000v1.Helper",
+        "SAP2000v27.Helper",
+        "SAP2000v26.Helper",
+        "SAP2000v25.Helper",
+        "SAP2000v24.Helper",
+        "SAP2000v23.Helper",
+        "SAP2000v22.Helper",
+        "SAP2000v21.Helper",
+    ]
+    SAP_PROG_IDS = [
+        "CSI.SAP2000.API.SapObject",
+        "SAP2000v1.SapObject",
+        "SAP2000.SapObject",
+    ]
+
+    def __init__(self, attach: bool = False, visible: bool = True, backend: str = "auto") -> None:
+        self.attach = attach
+        self.visible = visible
+        self.backend = backend.lower().strip()
+        self.sap_object = None
+        self.model = None
+        self.warnings: List[str] = []
+
+        if platform.architecture()[0] == "32bit":
+            self.warnings.append(
+                "Python 32-bit detectado. Se a conexao COM continuar falhando, teste Python 64-bit, "
+                "principalmente se o SAP2000 instalado for 64-bit."
+            )
+
+    def _ret_ok(self, result: Any) -> bool:
+        """Interpreta retorno CSI de forma tolerante."""
+        if result is None:
+            return True
+        if isinstance(result, int):
+            return result == 0
+        if isinstance(result, tuple):
+            ints = [x for x in result if isinstance(x, int)]
+            # Na OAPI CSI, o ret costuma aparecer como ultimo inteiro ou unico inteiro.
+            if ints:
+                return ints[-1] == 0
+            return True
+        return True
+
+    def _call(self, desc: str, func: Any, *args: Any, critical: bool = True) -> Any:
+        try:
+            result = func(*args)
+        except Exception as exc:
+            msg = f"Falha COM em {desc}: {exc}"
+            if critical:
+                raise RuntimeError(msg) from exc
+            self.warnings.append(msg)
+            return None
+        if not self._ret_ok(result):
+            msg = f"SAP2000 retornou codigo de erro em {desc}: {result}"
+            if critical:
+                raise RuntimeError(msg)
+            self.warnings.append(msg)
+        return result
+
+    def connect(self) -> Any:
+        errors: List[str] = []
+
+        if self.backend in {"auto", "comtypes"}:
+            try:
+                return self._connect_comtypes()
+            except Exception as exc:
+                errors.append("comtypes falhou: " + self._format_exc(exc))
+                if self.backend == "comtypes":
+                    raise RuntimeError(self._connection_error_text(errors)) from exc
+
+        if self.backend in {"auto", "pywin32", "win32"}:
+            try:
+                return self._connect_pywin32()
+            except Exception as exc:
+                errors.append("pywin32 falhou: " + self._format_exc(exc))
+                if self.backend in {"pywin32", "win32"}:
+                    raise RuntimeError(self._connection_error_text(errors)) from exc
+
+        raise RuntimeError(self._connection_error_text(errors))
+
+    def _format_exc(self, exc: Exception) -> str:
+        return f"{type(exc).__name__}: {exc}"
+
+    def _connection_error_text(self, errors: List[str]) -> str:
+        return (
+            "Nao consegui conectar no SAP2000 via OAPI/COM.\n\n"
+            "O Excel e a simulacao estao OK; a falha esta na ponte COM com o SAP2000.\n"
+            "Tente nesta ordem:\n"
+            "1) Rode 08_DIAGNOSTICO_SAP2000.bat e me envie o log.\n"
+            "2) Rode 01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat para instalar comtypes + pywin32.\n"
+            "3) Abra o SAP2000 como administrador uma vez e tente o BAT 07.\n"
+            "4) Se seu Python for 32-bit e o SAP2000 for 64-bit, instale Python 64-bit e repita.\n\n"
+            "Detalhes tecnicos:\n" + "\n".join(errors)
+        )
+
+    # -----------------------------
+    # Backend preferencial: comtypes
+    # -----------------------------
+    def _connect_comtypes(self) -> Any:
+        try:
+            import comtypes.client  # type: ignore
+        except Exception as exc:
+            raise RuntimeError("comtypes nao encontrado. Rode 01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat.") from exc
+
+        errors: List[str] = []
+        helper = None
+        helper_pid_ok = None
+        for helper_pid in self.HELPER_PROG_IDS:
+            try:
+                helper = comtypes.client.CreateObject(helper_pid)
+                helper_pid_ok = helper_pid
+                break
+            except Exception as exc:
+                errors.append(f"CreateObject({helper_pid}) falhou: {exc}")
+
+        if helper is None:
+            raise RuntimeError("Nao encontrei SAP2000 Helper registrado. " + " | ".join(errors))
+
+        # Tenta obter a interface forte cHelper. Se nao der, usa late-bound mesmo.
+        try:
+            import comtypes.gen.SAP2000v1 as SAP2000v1  # type: ignore
+            helper = helper.QueryInterface(SAP2000v1.cHelper)
+            self.warnings.append(f"Helper COM conectado via {helper_pid_ok} com QueryInterface cHelper.")
+        except Exception as exc:
+            self.warnings.append(
+                f"Helper COM conectado via {helper_pid_ok}, mas QueryInterface cHelper falhou; usando late-bound. Detalhe: {exc}"
+            )
+
+        if self.attach:
+            obj_errors: List[str] = []
+            for sap_pid in self.SAP_PROG_IDS:
+                try:
+                    if hasattr(helper, "GetObject"):
+                        self.sap_object = helper.GetObject(sap_pid)
+                    else:
+                        self.sap_object = comtypes.client.GetActiveObject(sap_pid)
+                    self.model = self.sap_object.SapModel
+                    self.warnings.append(f"Conectado a SAP2000 aberto via {sap_pid}.")
+                    return self.model
+                except Exception as exc:
+                    obj_errors.append(f"Attach/GetObject({sap_pid}) falhou: {exc}")
+            raise RuntimeError("Nao consegui conectar a instancia aberta do SAP2000. " + " | ".join(obj_errors))
+
+        obj_errors: List[str] = []
+        for sap_pid in self.SAP_PROG_IDS:
+            try:
+                if hasattr(helper, "CreateObjectProgID"):
+                    self.sap_object = helper.CreateObjectProgID(sap_pid)
+                else:
+                    self.sap_object = comtypes.client.CreateObject(sap_pid)
+                try:
+                    # Algumas versoes aceitam bool, outras nao.
+                    self.sap_object.ApplicationStart(bool(self.visible))
+                except TypeError:
+                    self.sap_object.ApplicationStart()
+                self.model = self.sap_object.SapModel
+                self.warnings.append(f"SAP2000 iniciado via {sap_pid} usando comtypes.")
+                return self.model
+            except Exception as exc:
+                obj_errors.append(f"CreateObjectProgID/CreateObject({sap_pid}) falhou: {exc}")
+
+        raise RuntimeError("Helper foi criado, mas nao consegui criar SapObject. " + " | ".join(obj_errors))
+
+    # -----------------------------
+    # Fallback: pywin32
+    # -----------------------------
+    def _connect_pywin32(self) -> Any:
+        try:
+            import win32com.client  # type: ignore
+        except Exception as exc:
+            raise RuntimeError("pywin32/win32com nao encontrado. Rode 01_INSTALAR_OU_REPARAR_DEPENDENCIAS.bat.") from exc
+
+        errors: List[str] = []
+
+        if self.attach:
+            for sap_pid in self.SAP_PROG_IDS:
+                try:
+                    self.sap_object = win32com.client.GetActiveObject(sap_pid)
+                    self.model = self.sap_object.SapModel
+                    self.warnings.append(f"Conectado a SAP2000 aberto via pywin32/{sap_pid}.")
+                    return self.model
+                except Exception as exc:
+                    errors.append(f"GetActiveObject({sap_pid}) falhou: {exc}")
+            raise RuntimeError("Nao consegui conectar a SAP2000 aberto via pywin32. " + " | ".join(errors))
+
+        helper = None
+        helper_pid_ok = None
+        for helper_pid in self.HELPER_PROG_IDS:
+            try:
+                helper = win32com.client.Dispatch(helper_pid)
+                helper_pid_ok = helper_pid
+                break
+            except Exception as exc:
+                errors.append(f"Dispatch({helper_pid}) falhou: {exc}")
+
+        if helper is not None:
+            for sap_pid in self.SAP_PROG_IDS:
+                try:
+                    self.sap_object = helper.CreateObjectProgID(sap_pid)
+                    try:
+                        self.sap_object.ApplicationStart(bool(self.visible))
+                    except TypeError:
+                        self.sap_object.ApplicationStart()
+                    self.model = self.sap_object.SapModel
+                    self.warnings.append(f"SAP2000 iniciado via pywin32/{helper_pid_ok}/{sap_pid}.")
+                    return self.model
+                except Exception as exc:
+                    errors.append(f"Helper.CreateObjectProgID({sap_pid}) falhou: {exc}")
+
+        for sap_pid in self.SAP_PROG_IDS:
+            try:
+                self.sap_object = win32com.client.Dispatch(sap_pid)
+                try:
+                    self.sap_object.ApplicationStart(bool(self.visible))
+                except TypeError:
+                    self.sap_object.ApplicationStart()
+                self.model = self.sap_object.SapModel
+                self.warnings.append(f"SAP2000 iniciado via pywin32 Dispatch direto {sap_pid}.")
+                return self.model
+            except Exception as exc:
+                errors.append(f"Dispatch direto {sap_pid} falhou: {exc}")
+
+        raise RuntimeError("Nenhum caminho pywin32 conseguiu obter SapModel. " + " | ".join(errors))
+
+    # -----------------------------
+    # Utilitarios para modo incremental
+    # -----------------------------
+    def _extract_strings(self, result: Any) -> List[str]:
+        names: List[str] = []
+
+        def walk(value: Any) -> None:
+            if value is None:
+                return
+            if isinstance(value, str):
+                text = value.strip()
+                if text:
+                    names.append(text)
+                return
+            if isinstance(value, (list, tuple)):
+                for item in value:
+                    walk(item)
+
+        walk(result)
+        out: List[str] = []
+        seen = set()
+        for n in names:
+            if n not in seen:
+                seen.add(n)
+                out.append(n)
+        return out
+
+    def _extract_first_string(self, result: Any) -> Optional[str]:
+        strings = self._extract_strings(result)
+        return strings[0] if strings else None
+
+    def _extract_float_triplet(self, result: Any) -> Optional[Tuple[float, float, float]]:
+        vals: List[float] = []
+
+        def walk(value: Any) -> None:
+            if value is None or isinstance(value, bool):
+                return
+            if isinstance(value, (int, float)):
+                vals.append(float(value))
+                return
+            if isinstance(value, (list, tuple)):
+                for item in value:
+                    walk(item)
+
+        walk(result)
+        if len(vals) >= 3:
+            # Na maioria das versoes CSI, GetCoordCartesian retorna X,Y,Z,ret.
+            return vals[0], vals[1], vals[2]
+        return None
+
+    def get_name_list(self, obj: Any, desc: str) -> Optional[List[str]]:
+        if not hasattr(obj, "GetNameList"):
+            self.warnings.append(f"{desc}.GetNameList nao encontrado; leitura de existentes ignorada.")
+            return None
+        try:
+            result = obj.GetNameList()
+        except TypeError:
+            # Algumas interfaces antigas exigem variaveis ByRef e nao funcionam em late-binding.
+            self.warnings.append(f"{desc}.GetNameList existe, mas a assinatura nao funcionou via COM late-binding.")
+            return None
+        except Exception as exc:
+            self.warnings.append(f"Falha lendo {desc}.GetNameList: {exc}")
+            return None
+        return self._extract_strings(result)
+
+    def existing_frame_sections(self) -> Optional[set[str]]:
+        names = self.get_name_list(self.model.PropFrame, "PropFrame")
+        return set(clean_sap_name(n) for n in names) if names is not None else None
+
+    def existing_points_with_coords(self) -> Optional[List[Tuple[str, float, float, float]]]:
+        names = self.get_name_list(self.model.PointObj, "PointObj")
+        if names is None:
+            return None
+        points: List[Tuple[str, float, float, float]] = []
+        for name in names:
+            coord = None
+            for args in ((name, "Global"), (name,)):
+                try:
+                    coord = self._extract_float_triplet(self.model.PointObj.GetCoordCartesian(*args))
+                    if coord is not None:
+                        break
+                except Exception:
+                    continue
+            if coord is None:
+                continue
+            points.append((name, coord[0], coord[1], coord[2]))
+        return points
+
+    def _dist2(self, a: Tuple[float, float, float], b: Tuple[float, float, float]) -> float:
+        return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+
+    def find_existing_point(
+        self,
+        points: Optional[List[Tuple[str, float, float, float]]],
+        xyz: Tuple[float, float, float],
+        tol_m: float,
+    ) -> Optional[str]:
+        if not points:
+            return None
+        tol2 = tol_m * tol_m
+        best_name = None
+        best_d2 = None
+        for name, x, y, z in points:
+            d2 = self._dist2((x, y, z), xyz)
+            if d2 <= tol2 and (best_d2 is None or d2 < best_d2):
+                best_name = name
+                best_d2 = d2
+        return best_name
+
+    def add_point_cartesian(self, x: float, y: float, z: float, user_name: str) -> Optional[str]:
+        user_name = clean_sap_name(user_name)
+        if not hasattr(self.model.PointObj, "AddCartesian"):
+            self.warnings.append("PointObj.AddCartesian nao encontrado; vou criar pontos implicitamente com FrameObj.AddByCoord.")
+            return None
+        attempts = [
+            (x, y, z, "", user_name, "Global"),
+            (x, y, z, "", user_name),
+            (x, y, z, ""),
+            (x, y, z),
+        ]
+        last_exc = None
+        for args in attempts:
+            try:
+                result = self.model.PointObj.AddCartesian(*args)
+                point_name = self._extract_first_string(result) or user_name
+                return point_name
+            except Exception as exc:
+                last_exc = exc
+                continue
+        self.warnings.append(f"Falha criando ponto {user_name} por AddCartesian: {last_exc}")
+        return None
+
+    def create_or_reuse_point(
+        self,
+        points: Optional[List[Tuple[str, float, float, float]]],
+        xyz: Tuple[float, float, float],
+        tol_m: float,
+        user_name: str,
+    ) -> Tuple[Optional[str], bool]:
+        existing = self.find_existing_point(points, xyz, tol_m)
+        if existing:
+            return existing, True
+        created = self.add_point_cartesian(xyz[0], xyz[1], xyz[2], user_name)
+        if created and points is not None:
+            points.append((created, xyz[0], xyz[1], xyz[2]))
+        return created, False
+
+    def get_frame_section_name(self, frame_name: str) -> Optional[str]:
+        if not hasattr(self.model.FrameObj, "GetSection"):
+            return None
+        try:
+            result = self.model.FrameObj.GetSection(frame_name)
+            text = self._extract_first_string(result)
+            return clean_sap_name(text) if text else None
+        except Exception:
+            return None
+
+    def existing_frames_geometry(
+        self,
+        point_coords: Optional[List[Tuple[str, float, float, float]]],
+    ) -> Optional[List[Dict[str, Any]]]:
+        names = self.get_name_list(self.model.FrameObj, "FrameObj")
+        if names is None:
+            return None
+        coord_map = {n: (x, y, z) for n, x, y, z in (point_coords or [])}
+        frames: List[Dict[str, Any]] = []
+        for name in names:
+            if not hasattr(self.model.FrameObj, "GetPoints"):
+                break
+            try:
+                result = self.model.FrameObj.GetPoints(name)
+                pts = self._extract_strings(result)
+                if len(pts) < 2:
+                    continue
+                p1, p2 = pts[0], pts[1]
+                if p1 not in coord_map or p2 not in coord_map:
+                    continue
+                frames.append({
+                    "name": name,
+                    "p1": p1,
+                    "p2": p2,
+                    "xyz1": coord_map[p1],
+                    "xyz2": coord_map[p2],
+                    "section": self.get_frame_section_name(name),
+                })
+            except Exception:
+                continue
+        return frames
+
+    def is_duplicate_frame(
+        self,
+        existing: Optional[List[Dict[str, Any]]],
+        frame: SapFrame,
+        tol_m: float,
+        compare_section: bool = False,
+    ) -> Optional[str]:
+        if existing is None:
+            return None
+        a1 = (frame.x1, frame.y1, frame.z1)
+        a2 = (frame.x2, frame.y2, frame.z2)
+        tol2 = tol_m * tol_m
+        for item in existing:
+            b1 = item["xyz1"]
+            b2 = item["xyz2"]
+            same_dir = self._dist2(a1, b1) <= tol2 and self._dist2(a2, b2) <= tol2
+            rev_dir = self._dist2(a1, b2) <= tol2 and self._dist2(a2, b1) <= tol2
+            if same_dir or rev_dir:
+                if compare_section and item.get("section") and item.get("section") != clean_sap_name(frame.section_name):
+                    continue
+                return str(item.get("name") or "FRAME_EXISTENTE")
+        return None
+
+    def add_frame_by_point(self, frame: SapFrame, point_i: str, point_j: str, section_name: str) -> Optional[str]:
+        user_name = clean_sap_name(frame.user_name)
+        if not hasattr(self.model.FrameObj, "AddByPoint"):
+            return None
+        attempts = [
+            (point_i, point_j, "", section_name, user_name, "Global"),
+            (point_i, point_j, "", section_name, user_name),
+            (point_i, point_j, "", section_name),
+        ]
+        last_exc = None
+        for args in attempts:
+            try:
+                result = self.model.FrameObj.AddByPoint(*args)
+                sap_name = self._extract_first_string(result) or user_name
+                return sap_name
+            except Exception as exc:
+                last_exc = exc
+                continue
+        self.warnings.append(f"FrameObj.AddByPoint falhou para {user_name}; tentando AddByCoord. Detalhe: {last_exc}")
+        return None
+
+    def create_group(self, group_name: str) -> None:
+        group_name = clean_sap_name(group_name)
+        if hasattr(self.model, "GroupDef") and hasattr(self.model.GroupDef, "SetGroup"):
+            self._call(f"GroupDef.SetGroup {group_name}", self.model.GroupDef.SetGroup, group_name, critical=False)
+
+    def assign_frame_to_group(self, frame_name: str, group_name: str) -> None:
+        group_name = clean_sap_name(group_name)
+        if hasattr(self.model.FrameObj, "SetGroupAssign"):
+            self._call(
+                f"FrameObj.SetGroupAssign {frame_name} -> {group_name}",
+                self.model.FrameObj.SetGroupAssign,
+                frame_name,
+                group_name,
+                critical=False,
+            )
+
+    def assign_point_to_group(self, point_name: str, group_name: str) -> None:
+        group_name = clean_sap_name(group_name)
+        if hasattr(self.model.PointObj, "SetGroupAssign"):
+            self._call(
+                f"PointObj.SetGroupAssign {point_name} -> {group_name}",
+                self.model.PointObj.SetGroupAssign,
+                point_name,
+                group_name,
+                critical=False,
+            )
+
+    def add_frame_by_coord_with_section(self, frame: SapFrame, section_name: Optional[str] = None) -> Optional[str]:
+        if section_name is None:
+            section_name = frame.section_name
+        prop = clean_sap_name(section_name)
+        user_name = clean_sap_name(frame.user_name)
+        result = self._call(
+            f"FrameObj.AddByCoord {user_name}",
+            self.model.FrameObj.AddByCoord,
+            frame.x1,
+            frame.y1,
+            frame.z1,
+            frame.x2,
+            frame.y2,
+            frame.z2,
+            "",
+            prop,
+            user_name,
+            "Global",
+            critical=True,
+        )
+        sap_name = user_name
+        if isinstance(result, tuple):
+            for item in result:
+                if isinstance(item, str) and item.strip():
+                    sap_name = item.strip()
+                    break
+        self.set_frame_section(sap_name, prop)
+        return sap_name
+
+    def new_blank_model(self, units_code: int) -> None:
+        # Inicializacao com fallback para variacao de assinatura.
+        try:
+            res = self.model.InitializeNewModel(units_code)
+            if not self._ret_ok(res):
+                self.warnings.append(f"InitializeNewModel retornou {res}")
+        except Exception:
+            self._call("InitializeNewModel sem unidades", self.model.InitializeNewModel, critical=False)
+
+        self._call("File.NewBlank", self.model.File.NewBlank)
+        self._call("SetPresentUnits", self.model.SetPresentUnits, units_code, critical=False)
+
+    def define_material_concrete(self, material_name: str) -> None:
+        self._call(
+            f"PropMaterial.SetMaterial {material_name}",
+            self.model.PropMaterial.SetMaterial,
+            material_name,
+            CSI_MAT_CONCRETE,
+            critical=False,
+        )
+
+    def define_rectangle_section(self, section: SapSection, material_name: str) -> None:
+        # Na OAPI, SetRectangle costuma usar t3 e t2. Aqui adotamos:
+        # t3 = altura h; t2 = largura b. Conferir eixo local no SAP2000.
+        self._call(
+            f"PropFrame.SetRectangle {section.name}",
+            self.model.PropFrame.SetRectangle,
+            section.name,
+            material_name,
+            section.h_m,
+            section.b_m,
+            critical=True,
+        )
+
+    def set_frame_section(self, sap_name: str, section_name: str) -> None:
+        """Atribui/atualiza a secao de um frame existente, se a OAPI permitir."""
+        prop = clean_sap_name(section_name)
+        if not hasattr(self.model.FrameObj, "SetSection"):
+            self.warnings.append(f"Nao encontrei FrameObj.SetSection para atualizar secao em {sap_name}.")
+            return
+        self._call(
+            f"FrameObj.SetSection {sap_name}",
+            self.model.FrameObj.SetSection,
+            sap_name,
+            prop,
+            critical=False,
+        )
+
+    def apply_frame_angle(self, sap_name: str, frame: SapFrame) -> None:
+        """Aplica rotacao local do frame quando a planilha trouxer angulo_graus.
+
+        Em geral a OAPI expõe FrameObj.SetLocalAxes(Name, Ang[, ItemType]).
+        A assinatura pode variar por versao/late-binding, por isso tentamos as duas formas.
+        """
+        if frame.angle_deg is None or math.isnan(frame.angle_deg):
+            return
+        if not hasattr(self.model.FrameObj, "SetLocalAxes"):
+            self.warnings.append(f"Nao encontrei FrameObj.SetLocalAxes para aplicar angulo em {sap_name}.")
+            return
+        attempts = [
+            (sap_name, float(frame.angle_deg)),
+            (sap_name, float(frame.angle_deg), 0),
+        ]
+        last_exc = None
+        for args in attempts:
+            try:
+                result = self.model.FrameObj.SetLocalAxes(*args)
+                if self._ret_ok(result):
+                    return
+                self.warnings.append(f"SetLocalAxes retornou codigo diferente de zero para {sap_name}: {result}")
+                return
+            except Exception as exc:
+                last_exc = exc
+        self.warnings.append(f"Falha ao aplicar angulo {frame.angle_deg} em {sap_name}: {last_exc}")
+
+    def apply_frame_insertion_point(self, sap_name: str, frame: SapFrame) -> None:
+        """Aplica Insertion Point/Cardinal Point no frame.
+
+        Para vigas, a V11 usa por padrao Cardinal Point 8 = TOP CENTER.
+        Assim a linha do frame fica no nivel superior da viga e a secao se desenvolve para baixo,
+        em vez de ficar metade para cima e metade para baixo do eixo.
+
+        A assinatura usual CSI e:
+        FrameObj.SetInsertionPoint(Name, CardinalPoint, Mirror2, StiffTransform, Offset1, Offset2, CSys, ItemType)
+        Algumas instalacoes/late-binding aceitam menos argumentos, por isso as tentativas abaixo sao defensivas.
+        """
+        if frame.insertion_cardinal is None:
+            return
+        if not hasattr(self.model.FrameObj, "SetInsertionPoint"):
+            self.warnings.append(f"Nao encontrei FrameObj.SetInsertionPoint para aplicar cardinal point em {sap_name}.")
+            return
+
+        cp = int(frame.insertion_cardinal)
+        mirror2 = False
+        stiff = bool(frame.insertion_stiff_transform)
+        offset1 = [0.0, 0.0, 0.0]
+        offset2 = [0.0, 0.0, 0.0]
+        attempts = [
+            (sap_name, cp, mirror2, stiff, offset1, offset2, "Local", CSI_ITEM_TYPE_OBJECTS),
+            (sap_name, cp, mirror2, stiff, offset1, offset2, "Local"),
+            (sap_name, cp, mirror2, stiff, offset1, offset2),
+            (sap_name, cp, mirror2, stiff, tuple(offset1), tuple(offset2), "Local", CSI_ITEM_TYPE_OBJECTS),
+            (sap_name, cp, mirror2, stiff, tuple(offset1), tuple(offset2), "Local"),
+            (sap_name, cp, mirror2, stiff, tuple(offset1), tuple(offset2)),
+        ]
+        last_exc = None
+        for args in attempts:
+            try:
+                result = self.model.FrameObj.SetInsertionPoint(*args)
+                if self._ret_ok(result):
+                    return
+                self.warnings.append(f"SetInsertionPoint retornou codigo diferente de zero para {sap_name}: {result}")
+                return
+            except Exception as exc:
+                last_exc = exc
+        self.warnings.append(f"Falha ao aplicar Insertion Point/Cardinal {cp} em {sap_name}: {last_exc}")
+
+    def add_frame_by_coord(self, frame: SapFrame) -> Optional[str]:
+        sap_name = self.add_frame_by_coord_with_section(frame, frame.section_name)
+        if sap_name:
+            self.apply_frame_angle(sap_name, frame)
+            self.apply_frame_insertion_point(sap_name, frame)
+        return sap_name
+
+    def save(self, out_sdb: Path) -> None:
+        out_sdb.parent.mkdir(parents=True, exist_ok=True)
+        self._call("File.Save", self.model.File.Save, str(out_sdb), critical=False)
+
+
+def default_import_group_name(source_xlsx: Path) -> str:
+    stem = clean_sap_name(source_xlsx.stem, "IMPORTACAO")[:24]
+    return clean_sap_name(f"IMP_{stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+
+
+def unique_section_name(base: str, used: set[str], prefix: str = "") -> str:
+    base_clean = clean_sap_name(base)
+    if prefix:
+        prefix_clean = clean_sap_name(prefix)
+        candidate = clean_sap_name(f"{prefix_clean}_{base_clean}")[:60]
+    else:
+        candidate = base_clean[:60]
+    if candidate not in used:
+        used.add(candidate)
+        return candidate
+    root = candidate[:54]
+    i = 2
+    while True:
+        cand = clean_sap_name(f"{root}_{i}")[:60]
+        if cand not in used:
+            used.add(cand)
+            return cand
+        i += 1
+
+
+def build_incremental_report(
+    data: SapImportData,
+    result: SapImportResult,
+    created_frame_names: List[str],
+    skipped_items: List[str],
+    updated_items: List[str],
+    section_map: Dict[str, str],
+    node_tol_m: float,
+) -> str:
+    lines: List[str] = []
+    lines.append("RELATORIO IMPORTACAO INCREMENTAL SAP2000")
+    lines.append("=" * 55)
+    lines.append(f"Planilha: {data.source_xlsx}")
+    lines.append(f"Grupo: {result.group_name}")
+    lines.append(f"Tolerancia de nos: {node_tol_m:.4f} m")
+    lines.append("")
+    lines.append("RESUMO")
+    lines.append("-" * 55)
+    lines.append(f"Frames criados: {result.created_frames}")
+    lines.append(f"Frames pulados por duplicidade: {result.skipped_duplicate_frames}")
+    lines.append(f"Pontos criados: {result.created_points}")
+    lines.append(f"Pontos reaproveitados: {result.reused_points}")
+    lines.append(f"Secoes criadas: {result.created_sections}")
+    lines.append(f"Secoes reaproveitadas: {result.reused_sections}")
+    lines.append(f"Frames existentes atualizados: {result.updated_existing_frames}")
+    lines.append("")
+    lines.append("MAPA DE SECOES")
+    lines.append("-" * 55)
+    for old, new in sorted(section_map.items()):
+        flag = "" if old == new else "  (renomeada para proteger modelo existente)"
+        lines.append(f"{old} -> {new}{flag}")
+    lines.append("")
+    lines.append("FRAMES CRIADOS")
+    lines.append("-" * 55)
+    for name in created_frame_names[:200]:
+        lines.append(name)
+    if len(created_frame_names) > 200:
+        lines.append(f"... mais {len(created_frame_names) - 200} frames")
+    lines.append("")
+    lines.append("FRAMES PULADOS")
+    lines.append("-" * 55)
+    for item in skipped_items[:200]:
+        lines.append(item)
+    if len(skipped_items) > 200:
+        lines.append(f"... mais {len(skipped_items) - 200} itens")
+    lines.append("")
+    lines.append("FRAMES EXISTENTES ATUALIZADOS")
+    lines.append("-" * 55)
+    for item in updated_items[:200]:
+        lines.append(item)
+    if len(updated_items) > 200:
+        lines.append(f"... mais {len(updated_items) - 200} frames atualizados")
+    lines.append("")
+    lines.append("AVISOS")
+    lines.append("-" * 55)
+    for w in result.warnings:
+        lines.append(f"- {w}")
+    return "\n".join(lines) + "\n"
+
+
+def import_incremental_to_open_sap2000(
+    data: SapImportData,
+    material_name: str,
+    units_code: int,
+    backend: str,
+    node_tol_m: float = 0.005,
+    group_name: Optional[str] = None,
+    avoid_duplicate_frames: bool = True,
+    compare_section_for_duplicates: bool = False,
+    protect_existing_sections: bool = True,
+    report_out: Optional[Path] = None,
+    update_existing_frames: bool = False,
+) -> SapImportResult:
+    """Insere elementos no SAP2000 ja aberto sem limpar o modelo.
+
+    Estrategia:
+    - Conecta com --attach.
+    - Nao chama InitializeNewModel nem File.NewBlank.
+    - Tenta ler secoes existentes: se ja existe, reaproveita; se nao existe, cria.
+    - Tenta ler pontos existentes: se houver ponto dentro da tolerancia, reaproveita.
+    - Tenta ler frames existentes: se houver barra coincidente, pula quando avoid_duplicate_frames=True.
+    - Atribui tudo a um grupo de importacao.
+    """
+    group_name = clean_sap_name(group_name or default_import_group_name(data.source_xlsx))
+    adapter = Sap2000ComAdapter(attach=True, visible=True, backend=backend)
+    adapter.connect()
+    adapter._call("SetPresentUnits", adapter.model.SetPresentUnits, units_code, critical=False)
+    adapter.define_material_concrete(material_name)
+    adapter.create_group(group_name)
+
+    existing_sections = adapter.existing_frame_sections()
+    section_map: Dict[str, str] = {}
+    used_section_names: set[str] = set(existing_sections or [])
+    created_sections = 0
+    reused_sections = 0
+
+    # Se nao for possivel ler secoes existentes, usa prefixo unico para reduzir risco de sobrescrever algo do modelo aberto.
+    prefix_if_unknown = ""
+    if existing_sections is None and protect_existing_sections:
+        prefix_if_unknown = clean_sap_name("S_" + group_name[:18])
+        adapter.warnings.append(
+            "Nao consegui listar secoes existentes no SAP. Para proteger o modelo aberto, "
+            f"as secoes importadas serao criadas com prefixo {prefix_if_unknown}."
+        )
+
+    for section in sorted(data.sections.values(), key=lambda x: x.name):
+        original_name = clean_sap_name(section.name)
+        target_name = original_name
+        if existing_sections is not None:
+            if original_name in existing_sections:
+                reused_sections += 1
+                section_map[original_name] = original_name
+                continue
+        elif prefix_if_unknown:
+            target_name = unique_section_name(original_name, used_section_names, prefix_if_unknown)
+
+        section_map[original_name] = target_name
+        sec_to_create = SapSection(
+            name=target_name,
+            b_m=section.b_m,
+            h_m=section.h_m,
+            raw_layer=section.raw_layer,
+            source=section.source,
+        )
+        adapter.define_rectangle_section(sec_to_create, material_name)
+        created_sections += 1
+
+    point_list = adapter.existing_points_with_coords()
+    if point_list is None:
+        adapter.warnings.append(
+            "Nao consegui ler pontos existentes. O programa ainda tentara importar, mas a protecao contra nos duplicados fica limitada."
+        )
+    existing_frames = adapter.existing_frames_geometry(point_list)
+    if existing_frames is None and avoid_duplicate_frames:
+        adapter.warnings.append(
+            "Nao consegui ler barras existentes. A protecao contra barras duplicadas fica limitada."
+        )
+
+    created_frame_names: List[str] = []
+    skipped_items: List[str] = []
+    updated_items: List[str] = []
+    updated_existing_frames = 0
+    created_points = 0
+    reused_points = 0
+    skipped_duplicate_frames = 0
+
+    for idx, frame in enumerate(data.frames, start=1):
+        target_section = section_map.get(clean_sap_name(frame.section_name), clean_sap_name(frame.section_name))
+        dup = None
+        if avoid_duplicate_frames:
+            dup = adapter.is_duplicate_frame(existing_frames, frame, node_tol_m, compare_section=compare_section_for_duplicates)
+        if dup:
+            if update_existing_frames:
+                # V12: no modo incremental, se a barra ja existia, ela nao deve ser recriada,
+                # mas agora atualizamos secao/rotacao/insertion point para aplicar correcoes
+                # vindas da planilha/.POR. Isso resolve o caso em que uma versao anterior
+                # ja tinha importado os pilares todos no mesmo sentido.
+                adapter.set_frame_section(dup, target_section)
+                adapter.apply_frame_angle(dup, frame)
+                adapter.apply_frame_insertion_point(dup, frame)
+                adapter.assign_frame_to_group(dup, group_name)
+                updated_existing_frames += 1
+                updated_items.append(f"{frame.user_name} atualizou frame existente {dup}: secao={target_section} angulo={frame.angle_deg}")
+            else:
+                skipped_duplicate_frames += 1
+                skipped_items.append(f"{frame.user_name} pulado: coincide com frame existente {dup}")
+            continue
+
+        xyz_i = (frame.x1, frame.y1, frame.z1)
+        xyz_j = (frame.x2, frame.y2, frame.z2)
+        point_i, reused_i = adapter.create_or_reuse_point(point_list, xyz_i, node_tol_m, f"{group_name}_NI_{idx:04d}")
+        point_j, reused_j = adapter.create_or_reuse_point(point_list, xyz_j, node_tol_m, f"{group_name}_NJ_{idx:04d}")
+        reused_points += int(bool(reused_i)) + int(bool(reused_j))
+        created_points += int(bool(point_i and not reused_i)) + int(bool(point_j and not reused_j))
+
+        sap_name = None
+        if point_i and point_j:
+            adapter.assign_point_to_group(point_i, group_name)
+            adapter.assign_point_to_group(point_j, group_name)
+            sap_name = adapter.add_frame_by_point(frame, point_i, point_j, target_section)
+        if not sap_name:
+            sap_name = adapter.add_frame_by_coord_with_section(frame, target_section)
+        if sap_name:
+            adapter.apply_frame_angle(sap_name, frame)
+            adapter.apply_frame_insertion_point(sap_name, frame)
+            adapter.assign_frame_to_group(sap_name, group_name)
+            created_frame_names.append(sap_name)
+            if existing_frames is not None:
+                existing_frames.append({
+                    "name": sap_name,
+                    "p1": point_i or "",
+                    "p2": point_j or "",
+                    "xyz1": xyz_i,
+                    "xyz2": xyz_j,
+                    "section": target_section,
+                })
+
+    result = SapImportResult(
+        warnings=list(data.warnings) + adapter.warnings,
+        created_frames=len(created_frame_names),
+        skipped_duplicate_frames=skipped_duplicate_frames,
+        created_points=created_points,
+        reused_points=reused_points,
+        created_sections=created_sections,
+        reused_sections=reused_sections,
+        updated_existing_frames=updated_existing_frames,
+        group_name=group_name,
+    )
+
+    if report_out is None:
+        report_out = data.source_xlsx.with_name(data.source_xlsx.stem + "_sap_incremental_report.txt")
+    report_out = Path(report_out).expanduser().resolve()
+    report_out.write_text(
+        build_incremental_report(data, result, created_frame_names, skipped_items, updated_items, section_map, node_tol_m),
+        encoding="utf-8",
+    )
+    result.report_path = report_out
+    result.warnings.append(f"Relatorio incremental salvo em: {report_out}")
+    result.warnings.append(
+        f"Importacao incremental finalizada. Grupo={group_name}; frames criados={result.created_frames}; "
+        f"existentes atualizados={result.updated_existing_frames}; duplicados pulados={result.skipped_duplicate_frames}."
+    )
+    return result
+
+
+def import_to_sap2000(
+    data: SapImportData,
+    out_sdb: Optional[Path],
+    material_name: str,
+    units_code: int,
+    attach: bool,
+    visible: bool,
+    backend: str = "auto",
+) -> List[str]:
+    adapter = Sap2000ComAdapter(attach=attach, visible=visible, backend=backend)
+    adapter.connect()
+    if not attach:
+        adapter.new_blank_model(units_code)
+    else:
+        adapter._call("SetPresentUnits", adapter.model.SetPresentUnits, units_code, critical=False)
+
+    adapter.define_material_concrete(material_name)
+
+    for section in sorted(data.sections.values(), key=lambda x: x.name):
+        adapter.define_rectangle_section(section, material_name)
+
+    created = 0
+    for frame in data.frames:
+        adapter.add_frame_by_coord(frame)
+        created += 1
+
+    if out_sdb:
+        adapter.save(out_sdb)
+
+    warnings = list(data.warnings) + adapter.warnings
+    warnings.append(f"Importacao SAP2000 finalizada. Frames enviados: {created}; secoes enviadas: {len(data.sections)}.")
+    return warnings
+
+
+def units_code_from_name(name: str) -> int:
+    clean = name.strip().lower().replace(" ", "")
+    if clean in {"ton_m_c", "tf_m_c", "tonf_m_c", "ton-m-c", "tf-m-c"}:
+        return CSI_UNITS_TON_M_C
+    if clean in {"kn_m_c", "kn-m-c"}:
+        return CSI_UNITS_KN_M_C
+    try:
+        return int(name)
+    except Exception:
+        raise ValueError(f"Unidade SAP invalida: {name}. Use ton_m_c, kn_m_c ou o codigo numerico da OAPI.")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Importa planilha .xlsx para SAP2000 via OAPI/COM.")
+    parser.add_argument("xlsx", help="Planilha gerada pelo conversor .POR")
+    parser.add_argument("--dry-run", action="store_true", help="Nao abre SAP2000; apenas gera preview/conferencia")
+    parser.add_argument("--preview-out", help="Arquivo .txt para salvar o preview")
+    parser.add_argument("--out-sdb", help="Caminho do arquivo .sdb a salvar apos importar")
+    parser.add_argument("--material", default="CONC_AUTO", help="Nome do material concreto no SAP2000")
+    parser.add_argument("--units", default="ton_m_c", help="Unidades SAP: ton_m_c, kn_m_c ou codigo numerico OAPI")
+    parser.add_argument("--attach", action="store_true", help="Tenta usar SAP2000 ja aberto em vez de criar modelo novo")
+    parser.add_argument("--incremental", action="store_true", help="Modo V9: insere no SAP aberto sem limpar o modelo, reaproveitando nos/secoes quando possivel")
+    parser.add_argument("--grupo", help="Nome do grupo SAP para receber os elementos importados no modo incremental")
+    parser.add_argument("--tolerancia-nos", type=float, default=0.005, help="Tolerancia em metros para reaproveitar nos existentes no modo incremental")
+    parser.add_argument("--permitir-barras-duplicadas", action="store_true", help="No modo incremental, nao pula barras coincidentes ja existentes")
+    parser.add_argument("--comparar-secao-na-duplicidade", action="store_true", help="So considera duplicada se alem da geometria a secao tambem bater")
+    parser.add_argument("--atualizar-existentes", action="store_true", help="V12: quando encontrar barra coincidente no SAP aberto, atualiza secao/rotacao/insertion point em vez de apenas pular")
+    parser.add_argument("--no-save", action="store_true", help="Nao salva arquivo .sdb apos a importacao")
+    parser.add_argument("--report-out", help="Arquivo .txt para salvar relatorio da importacao incremental")
+    parser.add_argument("--com-backend", choices=["auto", "comtypes", "pywin32"], default="auto", help="Backend COM para SAP2000. V7 usa comtypes primeiro no modo auto.")
+    parser.add_argument("--vigas-por-topo", action="store_true", default=True, help="V12: aplica Insertion Point nas vigas para o nivel da planilha representar o topo da viga")
+    parser.add_argument("--sem-vigas-por-topo", dest="vigas_por_topo", action="store_false", help="Desativa Insertion Point das vigas; volta ao eixo no centroide")
+    parser.add_argument("--cardinal-vigas", type=int, default=CSI_CARDINAL_TOP_CENTER, help="Cardinal Point das vigas. Padrao 8=top center; 10=centroid")
+    parser.add_argument("--sem-stiff-transform-vigas", dest="stiff_transform_vigas", action="store_false", default=True, help="Aplica cardinal point das vigas sem transformar a rigidez por excentricidade")
+    parser.add_argument("--incluir-rigidos", action="store_true", help="Inclui barras rigidas da aba RIGIDOS como frames auxiliares")
+    args = parser.parse_args(argv)
+
+    xlsx_path = Path(args.xlsx).expanduser().resolve()
+    data = load_sap_import_data(
+        xlsx_path,
+        include_rigidos=args.incluir_rigidos,
+        vigas_por_topo=bool(args.vigas_por_topo),
+        cardinal_vigas=int(args.cardinal_vigas),
+        stiff_transform_vigas=bool(args.stiff_transform_vigas),
+    )
+
+    preview = build_preview_text(data)
+    if args.preview_out:
+        preview_path = Path(args.preview_out).expanduser().resolve()
+    else:
+        preview_path = xlsx_path.with_name(xlsx_path.stem + "_sap_preview.txt")
+    preview_path.write_text(preview, encoding="utf-8")
+    print(preview)
+    print(f"Preview salvo em: {preview_path}")
+
+    if args.dry_run:
+        print("Modo dry-run: SAP2000 nao foi aberto.")
+        return 0
+
+    units_code = units_code_from_name(args.units)
+
+    if args.incremental:
+        if not args.attach:
+            print("Modo incremental ativado: forçando --attach para usar SAP2000 ja aberto.")
+        report_out = Path(args.report_out).expanduser().resolve() if args.report_out else None
+        result = import_incremental_to_open_sap2000(
+            data=data,
+            material_name=clean_sap_name(args.material, "CONC_AUTO"),
+            units_code=units_code,
+            backend=args.com_backend,
+            node_tol_m=float(args.tolerancia_nos),
+            group_name=args.grupo,
+            avoid_duplicate_frames=not args.permitir_barras_duplicadas,
+            compare_section_for_duplicates=bool(args.comparar_secao_na_duplicidade),
+            report_out=report_out,
+            update_existing_frames=bool(args.atualizar_existentes),
+        )
+        print("\nRELATORIO FINAL - IMPORTACAO INCREMENTAL")
+        print("=" * 50)
+        print(f"Grupo SAP: {result.group_name}")
+        print(f"Frames criados: {result.created_frames}")
+        print(f"Frames duplicados pulados: {result.skipped_duplicate_frames}")
+        print(f"Frames existentes atualizados: {result.updated_existing_frames}")
+        print(f"Pontos criados: {result.created_points}")
+        print(f"Pontos reaproveitados: {result.reused_points}")
+        print(f"Secoes criadas: {result.created_sections}")
+        print(f"Secoes reaproveitadas: {result.reused_sections}")
+        if result.report_path:
+            print(f"Relatorio: {result.report_path}")
+        print("\nAVISOS")
+        print("-" * 50)
+        for w in result.warnings:
+            print("-", w)
+        if not args.no_save and args.out_sdb:
+            # Salvar e opcional no modo incremental. Por seguranca, o BAT V9 usa --no-save.
+            adapter_note = "Salvar automatico no modo incremental foi solicitado, mas nao e recomendado neste MVP."
+            print("-", adapter_note)
+        return 0
+
+    out_sdb = None if args.no_save else (Path(args.out_sdb).expanduser().resolve() if args.out_sdb else xlsx_path.with_name(xlsx_path.stem + "_importado_sap2000.sdb"))
+
+    warnings = import_to_sap2000(
+        data=data,
+        out_sdb=out_sdb,
+        material_name=clean_sap_name(args.material, "CONC_AUTO"),
+        units_code=units_code,
+        attach=args.attach,
+        visible=True,
+        backend=args.com_backend,
+    )
+
+    print("\nRELATORIO FINAL")
+    print("=" * 40)
+    for w in warnings:
+        print("-", w)
+    if out_sdb:
+        print(f"Arquivo SAP2000 solicitado para salvar em: {out_sdb}")
+    else:
+        print("Arquivo SAP2000 nao foi salvo automaticamente (--no-save).")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print("\nERRO AO IMPORTAR PARA SAP2000")
+        print("=" * 40)
+        print(str(exc))
+        print("\nTRACEBACK TECNICO")
+        print("=" * 40)
+        traceback.print_exc()
+        raise
